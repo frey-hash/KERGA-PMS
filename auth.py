@@ -1,0 +1,181 @@
+"""Password hashing, authentication, and staff account management."""
+
+import hashlib
+import hmac
+import secrets
+import sqlite3
+from dataclasses import dataclass
+from datetime import date
+
+from config import ADMIN, PASSWORD_ITERATIONS, RECEPTIONIST, STATUSES
+from validation import ValidationError, normalize_username, required, validate_account, validate_password
+
+PUBLIC_FIELDS = "user_id, full_name, username, role, account_status, created_at"
+
+
+class AuthenticationError(ValueError):
+    """A sign-in attempt failed."""
+
+
+class AccessDenied(PermissionError):
+    """An operation was attempted without the required active account."""
+
+
+@dataclass(frozen=True)
+class User:
+    user_id: int
+    full_name: str
+    username: str
+    role: str
+    account_status: str
+    created_at: str
+
+
+def password_digest(password, salt, iterations):
+    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
+
+
+def password_record(password):
+    salt = secrets.token_bytes(32)
+    digest = password_digest(password, salt, PASSWORD_ITERATIONS)
+    return digest.hex(), salt.hex(), PASSWORD_ITERATIONS
+
+
+class AuthService:
+    """Keep the signed-in identity in memory and check active access in SQLite."""
+
+    def __init__(self, database):
+        self.database = database
+        self._user_id = None
+
+    def needs_setup(self):
+        with self.database.transaction() as connection:
+            return connection.execute("SELECT 1 FROM users WHERE role = ?", (ADMIN,)).fetchone() is None
+
+    def setup_admin(self, full_name, username, password, confirmation):
+        full_name, username = validate_account(full_name, username)
+        validate_password(password, confirmation)
+        credentials = password_record(password)
+        with self.database.transaction(write=True) as connection:
+            if connection.execute("SELECT 1 FROM users WHERE role = ?", (ADMIN,)).fetchone():
+                raise AccessDenied("Administrator setup has already been completed.")
+            self._insert_user(connection, full_name, username, credentials, ADMIN)
+
+    def login(self, username, password):
+        self.logout()
+        username = normalize_username(username)
+        required(password, "Password")
+        with self.database.transaction() as connection:
+            row = connection.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+        if row is None:
+            # Do comparable work when a username is unknown.
+            password_digest(password, b"\0" * 32, PASSWORD_ITERATIONS)
+            raise AuthenticationError("The username or password is incorrect.")
+        candidate = password_digest(password, bytes.fromhex(row["password_salt"]), row["password_iterations"])
+        if not hmac.compare_digest(candidate, bytes.fromhex(row["password_hash"])):
+            raise AuthenticationError("The username or password is incorrect.")
+        if row["account_status"] != "Active":
+            raise AuthenticationError("This account is inactive. Contact an administrator.")
+        self._user_id = row["user_id"]
+        return User(**{field: row[field] for field in User.__dataclass_fields__})
+
+    def logout(self):
+        self._user_id = None
+
+    def current_user(self):
+        with self.database.transaction() as connection:
+            return self.require_user(connection)
+
+    def require_user(self, connection, *, admin_only=False):
+        """Check database-backed permissions inside the caller's transaction."""
+        row = connection.execute(
+            f"SELECT {PUBLIC_FIELDS} FROM users WHERE user_id = ? AND account_status = ?",
+            (self._user_id, "Active"),
+        ).fetchone()
+        if row is None:
+            self.logout()
+            raise AccessDenied("Sign in with an active account to continue.")
+        if admin_only and row["role"] != ADMIN:
+            raise AccessDenied("This operation requires an administrator.")
+        return User(**dict(row))
+
+    def create_receptionist(self, full_name, username, password, confirmation):
+        with self.database.transaction(write=True) as connection:
+            self.require_user(connection, admin_only=True)
+            full_name, username = validate_account(full_name, username)
+            validate_password(password, confirmation)
+            credentials = password_record(password)
+            self._insert_user(connection, full_name, username, credentials, RECEPTIONIST)
+
+    @staticmethod
+    def _insert_user(connection, full_name, username, credentials, role):
+        try:
+            connection.execute(
+                """INSERT INTO users (full_name, username, password_hash, password_salt,
+                   password_iterations, role, account_status, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (full_name, username, *credentials, role, "Active", date.today().isoformat()),
+            )
+        except sqlite3.IntegrityError as error:
+            if error.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
+                raise ValidationError("That username is already in use.") from error
+            raise
+
+    def list_users(self, search=""):
+        with self.database.transaction() as connection:
+            self.require_user(connection, admin_only=True)
+            term = search.strip().casefold()
+            rows = connection.execute(
+                f"""SELECT {PUBLIC_FIELDS} FROM users
+                    WHERE instr(casefold(full_name), ?) > 0 OR instr(username, ?) > 0
+                    ORDER BY casefold(full_name), username""",
+                (term, term),
+            ).fetchall()
+            return [User(**dict(row)) for row in rows]
+
+    def update_user(self, user_id, full_name, username):
+        with self.database.transaction(write=True) as connection:
+            self.require_user(connection, admin_only=True)
+            self._get_account(connection, user_id)
+            full_name, username = validate_account(full_name, username)
+            try:
+                connection.execute("UPDATE users SET full_name = ?, username = ? WHERE user_id = ?",
+                                   (full_name, username, user_id))
+            except sqlite3.IntegrityError as error:
+                if error.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
+                    raise ValidationError("That username is already in use.") from error
+                raise
+
+    def reset_password(self, user_id, password, confirmation):
+        with self.database.transaction(write=True) as connection:
+            self.require_user(connection, admin_only=True)
+            self._get_account(connection, user_id)
+            validate_password(password, confirmation)
+            connection.execute(
+                """UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?
+                   WHERE user_id = ?""",
+                (*password_record(password), user_id),
+            )
+
+    def set_account_status(self, user_id, status):
+        with self.database.transaction(write=True) as connection:
+            self.require_user(connection, admin_only=True)
+            user = self._get_account(connection, user_id)
+            if status not in STATUSES:
+                raise ValidationError("Select a valid account status.")
+            if status == "Inactive" and user["role"] == ADMIN and user["account_status"] == "Active":
+                active_admins = connection.execute(
+                    "SELECT COUNT(*) FROM users WHERE role = ? AND account_status = ?", (ADMIN, "Active")
+                ).fetchone()[0]
+                if active_admins == 1:
+                    raise ValidationError("The last active administrator cannot be deactivated.")
+            connection.execute("UPDATE users SET account_status = ? WHERE user_id = ?", (status, user_id))
+
+    @staticmethod
+    def _get_account(connection, user_id):
+        row = connection.execute(
+            "SELECT role, account_status FROM users WHERE user_id = ?", (user_id,)
+        ).fetchone()
+        if row is None:
+            raise ValidationError("That account no longer exists.")
+        return row
