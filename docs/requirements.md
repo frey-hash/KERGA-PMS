@@ -1,30 +1,31 @@
-# Requirements and assignment traceability
+# Assignment coverage and visual implementation
 
-## Functional requirements
+| Requirement | Where to demonstrate it |
+| --- | --- |
+| Entry, dropdown, date picker, operation buttons, frames and grid | Register Patient, appointment form and staff editor |
+| Treeview, sorting, search, filters and empty results | Patient Records and all record lists |
+| Validation, duplicate prevention and success feedback | Patient registration, shared-number review, booking conflicts and bill validation |
+| Single and multiple deletion confirmation | Select one row or Ctrl-select several rows as an administrator |
+| Patient details and links | Double-click a row. Follow the appointment, medical and billing tabs |
+| Dynamic age and summary counts | Dashboard, patient tables, inclusive reports and CSV |
+| Role checks | Create a receptionist, sign out and compare menus and operations |
+| Persistence and upgrade safety | Restart the program and review the migration tests and backup instructions |
+| Version control and testing | Local Git history, baseline tag, unittest suites and GitHub Actions workflow |
 
-| ID | Requirement | Implementation | Verification |
-| --- | --- | --- | --- |
-| F01 | Set up the initial administrator exactly once. Require a full name, unique username and matching passwords of at least 12 characters. | `login.py`, `auth.py`, `validation.py` | Service 01–02, GUI 01, manual M01 |
-| F02 | Authenticate active accounts. Reject blank or incorrect credentials and inactive users. Support Enter, password visibility, role display and session cleanup at logout. | `main.py`, `login.py`, `auth.py` | Service 03–07, GUI 01–02, manual M02–M03 |
-| F03 | Enforce administrator and receptionist access in the interface and service methods. Keep the last active administrator enabled. | `auth.py`, `main.py`, `operations.py`, `reporting.py` | Service 07, 09–10, 23, GUI 02, manual M03 and M11 |
-| F04 | Register with patient ID, name, age, gender, phone and address required. Set blood group and status defaults and generate the date. Preserve phone numbers as text. | `registration.py`, `validation.py`, `operations.py` | Service 12–16, GUI 01, manual M04–M05 |
-| F05 | List all nine patient columns. Search ID, case-insensitive partial name and phone. Combine gender and status filters. Show counts, no-match feedback, Show all and Refresh. | `records.py`, `ui.py`, `operations.py` | Service 17–18, GUI 01, manual M06–M07 |
-| F06 | Load exactly one selected record and validate updates. Preserve ID, registration date and registering user. | `patient_page.py`, `registration.py`, `operations.py` | Service 10 and 19, GUI 01, manual M08 |
-| F07 | Let administrators delete exactly the selected rows. Show name and ID for a single record and an exact count for multiple records. Honor cancel, warn on no selection and make bulk deletion atomic. | `patient_page.py`, `records.py`, `operations.py` | Service 20–23, GUI 01, manual M09 |
-| F08 | Show real patient, gender, today and status counts, recent registrations and current user identity. Refresh on return to the dashboard. | `dashboard.py`, `operations.py`, `main.py` | Service 26, GUI 01, manual M10 |
-| F09 | Show aggregate status, gender, age and daily registration reports. Apply inclusive dates and refresh. Allow administrators to save a CSV through Save As. | `reports.py`, `reporting.py`, `operations.py` | Service 10 and 27, GUI 01–02, manual M10–M11 |
-| F10 | Create receptionist accounts, search the directory, update identity, reset passwords and activate or deactivate staff. Keep hashes out of the directory. | `users.py`, `auth.py` | Service 07–11, GUI 02, manual M11 |
-| F11 | Automatically create a local database and preserve records across restarts. Supply an opt-in fictional generator for a separate database. | `config.py`, `database.py`, `tools/demo_data.py` | Service 24–25, manual M12 |
+The supplied specification ends during section 16. The medical record, doctor, bill, log and settings pages implement the visible navigation, linked-record and role requirements. The two-role policy, cumulative ETB payments and local-time booking rules are documented in the architecture guide. No assumptions about omitted pages of the specification are presented as lecturer requirements.
 
-## Non-functional requirements
+## Visual assets
 
-| ID | Requirement | Evidence |
-| --- | --- | --- |
-| N01 | Offline Windows desktop using Python 3, CustomTkinter, ttk.Treeview, Tkinter dialogs and SQLite. | `requirements.txt`, `README.md` and imports in the source |
-| N02 | Use a single CTk root and mainloop. Organize Entry, ComboBox, button and frame widgets with grid, and include table scrollbars and meaningful form feedback. | `main.py`, `ui.py`, `registration.py`, `records.py`, manual M04–M09 and M12 |
-| N03 | Use a light medical palette and resizable layout with a sidebar, header and scrollable forms. | `config.py`, `ui.py`, `main.py`, GUI 02 and manual M12 |
-| N04 | Salt and hash passwords with PBKDF2-HMAC-SHA256 and compare digests with `hmac.compare_digest`. Use parameter binding, SQLite constraints, foreign keys and transactions. | `auth.py`, `database.py`, `operations.py`, service 01, 08, 14, 18, 22 and 25 |
-| N05 | Use modular presentation, business and data layers and document the design for students. | [Architecture and diagrams](architecture.md) |
-| N06 | Provide tests, manual verification, setup instructions, Git ignores, team ownership and presentation guidance. | `README.md`, `.gitignore`, [Testing](testing.md) and [Team and presentation](team-and-presentation.md) |
+The supplied KERGA_Original_Design_HD.png file decodes as a 1536 × 1024 WebP image. The K mark, medical cross, green swoosh, internal diamonds, hospital, stethoscope, landscape and decorative waves come from crops of that image. Assets were converted to PNG, with transparent margins where needed. The Windows ICO contains several sizes. The dark variant uses the mark from the original sidebar. Text, forms, charts and navigation are native widgets. System fonts and the OS window frame differ between platforms. Resampling small artwork from the board can soften its edges on large displays.
 
-The project covers patient records and staff access. Appointments, billing, pharmacy, doctor management and diagnosis are outside its assignment scope.
+The UI uses navy #0B3D5C, teal #0D9488, green #22C55E, mint #E6F4F1 and white, with supporting accessible text and action shades. The extended navigation scrolls when needed and can collapse. The login option remembers only a username. Password recovery is an administrator action in User Management. There is no public password reset link.
+
+Outline icons are local rasterizations of Lucide Static 1.91.0. The original license and attribution are in `assets/icons/LICENSE.txt`. The supplied artwork stays associated with this project. Dependency wheels retain their package license files.
+
+## Screens from the running program
+
+![Administrator setup](screens/setup.png)
+
+![Patient history and details](screens/details.png)
+
+![Date-filtered registration reporting](screens/reports.png)

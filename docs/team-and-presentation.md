@@ -1,42 +1,34 @@
 # Team responsibilities and presentation guide
 
-| Student | Ownership | Interfaces and dependencies | Local verification | Suggested branch |
-| --- | --- | --- | --- | --- |
-| 1 | Controller, login, navigation and shared styling | `main.py`, `login.py`, `ui.py`, `config.py`; coordinate the `AuthService` API with Student 5 and page constructors with all GUI owners. | First launch, Enter, session transitions, logout and window resizing. | `feature/controller-login` |
-| 2 | Patient registration and validation | `registration.py`, patient rules in `validation.py`; form sends field dictionaries to Student 4's `PatientService`. | Required-field, age, phone, blood group and duplicate ID checks. | `feature/patient-registration` |
-| 3 | Patient records, Treeview, search and filters | `records.py` uses `PatientService.search()` and the shared `DataTable`. Coordinate selected row IDs with Student 4. | ID, name and phone search, filters, scrollbar and selection checks. | `feature/patient-records` |
-| 4 | Patient updates, atomic deletions and dashboard | `patient_page.py`, `dashboard.py`, `operations.py`; validate fields with Student 2 and use Student 5's authorization and transactions. | Original fields retained, selected IDs only, delete rollback and live metrics. | `feature/patient-operations-dashboard` |
-| 5 | Database, password security, accounts and reporting | `database.py`, `auth.py`, `users.py`, `reporting.py`, `reports.py`; agree with Student 4 on aggregate and export queries. | Credential handling, role boundaries, staff changes, date filters and CSV. | `feature/data-auth-reporting` |
+Use this split to assign reviews and explain the system. Record only work each person actually completed. The source archive did not contain the team's GitHub history.
 
-These are suggested assignments for the group. Substitute your own names and record the contributions that the team actually makes.
+| Student | Suggested ownership | Live demonstration |
+| --- | --- | --- |
+| 1 | main.py, login.py, ui.py and the approved branding | Start KERGA, explain first-run setup, use Enter to sign in and lock the session |
+| 2 | registration.py, patients.py and validation.py | Register an Ethiopic name, calculate age, cancel a duplicate and confirm a shared family number |
+| 3 | records.py, patient_page.py and appointments.py | Filter patients, show history, choose an available doctor, and reject an overlapping appointment |
+| 4 | database.py, migration.py, schema.sql, operations.py and clinic.py | Explain transactions and ID reservations, create a bill and demonstrate safe bulk deletion |
+| 5 | auth.py, users.py, dashboard.py, reports.py, reporting.py and settings.py | Compare roles, run reports, export CSV, back up a database and explain test evidence |
 
-## Collaboration workflow
+## Working with GitHub
 
-1. Agree on the interfaces in the table before editing shared modules. The form and records modules can be developed in parallel once the field keys, service calls and selection behaviour are agreed.
-2. From a shared baseline, create the component branch with `git switch -c feature/<component>`. Keep fictional databases and credentials local. Each student can create their own first-run account.
-3. Run the relevant temporary-database tests before requesting review. Have another student run the manual checks for the changed screen. Review module interfaces and assignments before merging.
-4. Run the entire test suite after integration and rehearse on the same Windows laptop to be used in class.
+The local history starts with the unmodified supplied archive tagged `carepoint-baseline`. The Git bundle captures that baseline and the integration commits. The copy has no configured team remote. Clone the bundle to work with those commits or use a branch in the team's existing checkout to review the changes against its current head. Avoid replacing a newer branch or force-pushing unrelated histories.
 
-## Code walkthrough for students
+Each member should work under their own account, describe their change in a commit, run the relevant tests and request review in a pull request. Link commits or reviews in the group submission. The included GitHub Actions workflow runs service checks on Windows and the full suite under a Linux virtual display. Keep credentials, database files, CSVs, backups, wheel caches and local settings out of source control.
 
-- Start with `Application` in `main.py`. The root and event loop stay alive while `navigate()` swaps the active frame. Follow the sign-in button to `AuthService.login()`, then back to the dashboard constructor.
-- Follow `PatientForm._save()` in `registration.py`. It collects widget values in a dictionary. `PatientPage.save_patient()` chooses registration or update, and `validate_patient()` returns clean values for the SQL statement.
-- In `records.py`, every Treeview item uses the patient ID as its item identifier. `tree.selection()` produces the exact IDs handed to editing and deletion. The select-all control takes the visible Treeview children, which are the filtered result.
-- Open `database.py` alongside `operations.py`. The context manager handles commit, rollback and close while the service method names the operation and supplies its parameters.
-- In `dashboard.py` and `reports.py`, each number comes from a SQL count. Registration, edits and deletes change what the next query returns. In `reporting.py`, the admin-authorized rows are written using the standard CSV writer.
-- End in `tests/`. Each test uses a separate temporary database. Read the bulk-delete rollback test alongside the deletion code and the receptionist test alongside the role check.
+## Five-minute walkthrough
 
-## Potential lecturer questions
+1. Open a separate demo database. Compare dashboard totals with the patient list.
+2. Enter a new patient who uses an existing phone. Show that cancellation preserves input, then check the contact and confirm a different individual. Repeat with all demographics matching to show the required reason. Do not invent an override in a real record.
+3. Open the new patient and schedule a visit. Try a second visit with a partially overlapping start time. Show how changing the doctor alone still conflicts for the same patient.
+4. In an administrator account, open a medical history, edit a demo payment and filter a report. Sign in as a receptionist and demonstrate the restricted navigation.
+5. Show the results of the automated suite and point to the overlap query, the single age function and the migration snapshot. Use disposable, unlinked records for the deletion demonstration.
 
-| Question | Suggested answer |
-| --- | --- |
-| Why use SQLite? | It persists data in one local file and provides constraints and transactions without running a separate database server. |
-| Why use a Treeview alongside CustomTkinter? | CustomTkinter supplies the form and navigation widgets. ttk.Treeview provides column headings, scrolling and extended row selection. |
-| How do you avoid duplicates when two windows register simultaneously? | The application normalizes the ID, and the database has a case-insensitive primary key. SQLite serializes writes and rejects a conflicting insertion. |
-| What keeps a receptionist from calling delete directly? | The service resolves the signed-in account and requires an active administrator inside the deletion transaction. Hiding the button keeps the page appropriate for the role. |
-| Why salt passwords? | Unique random salts give equal passwords different digests. PBKDF2 makes each offline password guess more expensive. |
-| What happens when one row disappears before you delete a group? | The delete checks the number of affected rows. A mismatch raises an error and rolls back that transaction, including the rows already processed. |
-| How are patient dates preserved during edits? | The UPDATE statement only sets editable fields. The selected ID locates the row and the original registration date and staff reference remain in place. |
-| How do you show that the metrics are real? | Add a record, change its status, and reopen the dashboard. Show the SQL aggregation and its corresponding automated test. |
-| What can someone with direct access to the database file do? | They can read or modify patient data outside the app. The assignment relies on host file permissions and uses fictional records. |
-| How does the team use Git? | Each student works on an agreed component branch, runs its checks, requests review and merges through the team's shared repository workflow. |
+## Questions to rehearse
+
+- **Why store a birth date?** Completed age changes at birthdays. A date gives a consistent result whenever a view is opened. An old numeric age cannot identify a birthday.
+- **Why allow shared phones?** Several family members may share one contact. The patient ID is unique. The warning lets staff verify a legitimate shared contact.
+- **Can two windows allocate the same ID?** Writers serialize before checking the counter and reserving the ID. A database constraint also enforces uniqueness.
+- **What if a booking changes while being edited?** A revision check rejects the stale update. The user refreshes and reviews the changed data.
+- **Can the UI alone enforce permissions?** A hidden menu improves usability. The service checks the current identity again in SQLite before protected work.
+- **What is outside this assignment?** Direct file access bypasses application roles. A deployment with real health information would need further controls, review, support and recovery testing.

@@ -1,157 +1,66 @@
-# Architecture and diagrams
+# KERGA architecture
 
-## Three layers
+## Control flow
 
-| Layer | Modules | Responsibility |
-| --- | --- | --- |
-| Presentation | `main.py`, `ui.py`, `login.py`, `dashboard.py`, `patient_page.py`, `registration.py`, `records.py`, `reports.py`, `users.py` | Render frames and widgets, collect input, route callbacks and show feedback. `Application` owns the root and the current page. |
-| Business logic | `auth.py`, `validation.py`, `operations.py`, `reporting.py` | Authenticate and verify authorization, validate and normalize inputs, perform patient and staff operations, aggregate statistics and export data. |
-| Data | `database.py` | Initialize the schema and manage short-lived SQLite connections with foreign keys and transactions. |
+`Application` owns the Tk event loop, the active identity and a single workspace. Initialization uses a worker for the database and plotting backend. Tk polls the worker with `after()`. All widget changes stay on the GUI thread.
 
-The controller creates the services once and injects them into its pages through `app`. Pages call services and do not need SQL connections. Domain queries live with the service methods that enforce their business rules and execute through `Database.transaction()`. `config.py` contains the stable database path and the shared theme and allowed values.
+| Component | Responsibility |
+| --- | --- |
+| main.py, login.py, ui.py, config.py | Startup, authentication views, shared styling, charts' colors, calendar, modal dialogs, sortable Treeviews and navigation |
+| auth.py, users.py | Original account service, enrollment, sign-in, session validation and administrator-controlled resets |
+| validation.py, patients.py | Unicode normalization, dates, completed age, phone normalization, duplicate tickets and registration |
+| operations.py, reporting.py | Original patient service interface, inclusive reports, SQL aggregation and atomic UTF-8 CSV export |
+| clinic.py, appointments.py | Authorized CRUD, linked reads, exact amounts, booking intervals and backups |
+| registration.py, records.py, patient_page.py | Forms, searchable selectors, record lists and patient history |
+| dashboard.py, reports.py, settings.py | Counts, Matplotlib charts, export, device preferences and appointment duration |
+| database.py, schema.sql, migration.py | Connections, foreign keys, writer transactions, persistent ID reservation, schema and upgrades |
 
-## UML class diagram
-
-```mermaid
-classDiagram
-    class Application {
-        +sign_in(username, password)
-        +navigate(destination)
-        +logout()
-    }
-    class PatientPage {
-        +save_patient(editing_id, fields)
-        +edit_selected()
-        +delete_selected()
-    }
-    class PatientForm {
-        +load(patient)
-        +clear()
-    }
-    class PatientRecords {
-        +refresh()
-        +show_all()
-        +select_all()
-    }
-    class AuthService {
-        +setup_admin(name, username, password, confirmation)
-        +login(username, password) User
-        +require_user(connection, admin_only) User
-        +logout()
-    }
-    class User {
-        +int user_id
-        +str username
-        +str role
-        +str account_status
-    }
-    class PatientService {
-        +register(fields) str
-        +search(term, gender, status) list
-        +update(patient_id, fields)
-        +delete(patient_ids) int
-        +dashboard()
-    }
-    class ReportService {
-        +statistics(start, end)
-        +export(destination, start, end) int
-    }
-    class Database {
-        +initialize()
-        +transaction(write)
-    }
-    Application --> AuthService
-    Application --> PatientService
-    Application --> ReportService
-    Application --> PatientPage
-    PatientPage *-- PatientForm
-    PatientPage *-- PatientRecords
-    AuthService --> User
-    AuthService --> Database
-    PatientService --> AuthService
-    PatientService --> Database
-    ReportService --> PatientService
-```
-
-## Use case diagram
-
-```mermaid
-flowchart LR
-    Owner[Initial owner]
-    Admin[Administrator]
-    Reception[Receptionist]
-    subgraph CarePoint
-        Setup([Set up initial administrator])
-        Auth([Sign in and sign out])
-        Dashboard([Review dashboard])
-        Register([Register patient])
-        Find([Find and view patient])
-        Edit([Update selected patient])
-        Reports([View aggregate reports])
-        Delete([Delete selected patients])
-        Export([Export patient CSV])
-        Accounts([Manage staff accounts and passwords])
-    end
-    Owner --> Setup
-    Admin --> Auth & Dashboard & Register & Find & Edit & Reports
-    Reception --> Auth & Dashboard & Register & Find & Edit & Reports
-    Admin --> Delete & Export & Accounts
-```
-
-## Database relationship diagram
+## Data model
 
 ```mermaid
 erDiagram
-    USERS o|--o{ PATIENTS : registers
-    USERS {
-        integer user_id PK
-        text full_name
-        text username UK
-        text password_hash
-        text password_salt
-        integer password_iterations
-        text role
-        text account_status
-        text created_at
-    }
-    PATIENTS {
-        text patient_id PK
-        text full_name
-        integer age
-        text gender
-        text phone
-        text address
-        text blood_group
-        text status
-        text registered_date
-        integer registered_by FK
-    }
+    USERS ||--o{ PATIENTS : registers
+    PATIENTS ||--o{ APPOINTMENTS : books
+    DOCTORS ||--o{ APPOINTMENTS : attends
+    PATIENTS ||--o{ MEDICAL : has
+    DOCTORS ||--o{ MEDICAL : records
+    PATIENTS ||--o{ BILLS : receives
+    USERS ||--o{ LOGS : acts
 ```
 
-Every newly registered patient receives the signed-in user's ID as the registering staff member. The schema permits a nullable foreign key, consistent with the assignment's table specification. Registration dates use ISO `YYYY-MM-DD` in the local computer's date so that SQLite can compare ranges directly.
+The diagram represents logical links. SQLite enforces the staff registration link and the patient and doctor foreign keys. Audit actor IDs and creator IDs are retained as historical references. Actor 0 denotes a database upgrade. Each operation opens a connection, enables foreign keys and registers the shared age and case-folding functions. The patient reporting view calls the age function dynamically. External SQL tools need that function to query the view.
 
-## Patient registration flow
+`counters` stores the highest suffix for each entity. `issued` permanently reserves committed IDs, including preserved legacy IDs. A writer takes `BEGIN IMMEDIATE`, checks role and record version, applies validation and saves the row and log together. On an exception SQLite rolls back. Staff use the original integer IDs.
 
-```mermaid
-flowchart TD
-    Open[Open Manage Patients] --> Input[Fill patient form and choose Register]
-    Input --> Session{Signed-in account active?}
-    Session -- No --> Denied[Show access error and return to sign-in]
-    Session -- Yes --> Validate[Trim fields, normalize ID and validate inputs]
-    Validate --> Valid{Fields valid?}
-    Valid -- No --> Error[Show warning and keep form values]
-    Valid -- Yes --> Insert[Attempt parameterized insert in transaction]
-    Insert --> Result{Insert succeeded?}
-    Result -- Duplicate ID --> Error
-    Result -- Storage error --> Failure[Roll back and show database error]
-    Result -- Yes --> Commit[Commit, refresh patient table and clear form]
-    Commit --> Success[Display registration success]
-    Success --> Dashboard[Recalculate totals when dashboard opens]
-```
+## Authorization
 
-## Data and authorization flows
+| Action | Administrator | Receptionist |
+| --- | --- | --- |
+| Register and update patients | Yes | Yes |
+| View patients and linked administrative history | Yes | Yes |
+| Schedule, update, cancel and complete appointments | Yes | Yes |
+| View doctors | Yes | Yes |
+| Add or edit doctors | Yes | No |
+| Read or edit medical records | Yes | No |
+| Create and update bills | Yes | Yes |
+| View dashboard and registration summaries | Yes | Yes |
+| Export patient CSV, view logs, manage staff or back up | Yes | No |
+| Delete patient, doctor, appointment, medical or billing records | Yes | No |
+| Change appearance and lock the session | Yes | Yes |
+| Change booking duration | Yes | No |
 
-- Login loads a stored salt, digest and work factor, derives a candidate digest and compares it in constant time. A successful login retains the user ID for the session. Service calls fetch an active user from SQLite, so an inactive account is denied even if its window is still open.
-- Write operations use `BEGIN IMMEDIATE` to reserve the SQLite write lock before checking roles or invariants. The administrator setup and last-admin check therefore remain consistent when two windows access the same database.
-- Bulk deletion uses the selected patient IDs as parameters. If a requested row is missing or an error occurs, the context manager rolls back the full operation. Update statements omit patient ID, registration date and registering user from the fields they change.
-- Dashboard and report metrics come from `COUNT` queries. Dashboard metrics and recent records share a read transaction. Reports use an inclusive range for both aggregates and daily rows. CSV export independently checks the administrator role and writes through a temporary file before replacing the chosen destination.
+Staff deactivation preserves the original accounts and their historical references. Public administrator enrollment closes after setup. The account service uses PBKDF2-HMAC-SHA256, unique 32-byte salts, 600,000 iterations for new credentials and constant-time comparison. Existing hashes retain their recorded iteration counts. Five failed attempts on an account trigger a one-minute delay. Deactivation and password resets invalidate sessions. Authorization is checked inside service transactions and periodically during a session.
+
+## Duplicate review
+
+The phone index and a normalized name and date-of-birth index find candidate records. A shared number alone produces a contact warning. The same name with either birth date or number produces a potential duplicate. Agreement on name, phone, known birth date and gender requires a reason. The highest applicable warning is shown. Matching names alone are allowed. An unchanged shared number does not cause another contact-only prompt during editing.
+
+A warning exception leaves the transaction before the dialog opens. The review ticket includes proposed identifiers and the IDs, versions and levels of matches. The next save recomputes all matches under a fresh writer reservation. A new or changed match triggers another review. Confirmed overrides record staff ID, operation, patient IDs, timestamp and any required reason. The warning lists demographics only.
+
+## Scheduling and money
+
+A booking occupies the local-time interval from its start up to, excluding, the end. Two active bookings overlap when each begins before the other ends. The query checks both doctor and patient, skips the current appointment, and excludes cancelled and other terminal statuses. Adjacent slots are allowed. Each appointment stores its original duration.
+
+New bookings may be scheduled or confirmed. A scheduled booking can advance to confirmed, completed, cancelled or no-show. A confirmed booking can advance to a terminal status. Terminal records cannot be reopened or moved. The reason may still be corrected. Available doctors alone receive new or moved appointments.
+
+ETB values are parsed with Decimal and stored as integer cents. Total must be positive. Paid must be between zero and total. The balance and payment status are derived on read. Billing is a simple per-service ledger with cumulative payments.
