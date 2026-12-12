@@ -6,35 +6,74 @@ from pathlib import Path
 
 from config import DATABASE_PATH
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
-    user_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    full_name TEXT NOT NULL,
-    username TEXT NOT NULL COLLATE NOCASE UNIQUE,
-    password_hash TEXT NOT NULL,
-    password_salt TEXT NOT NULL,
-    password_iterations INTEGER NOT NULL CHECK (password_iterations > 0),
-    role TEXT NOT NULL CHECK (role IN ('admin', 'receptionist')),
-    account_status TEXT NOT NULL CHECK (account_status IN ('Active', 'Inactive')),
-    created_at TEXT NOT NULL
-);
+from datetime import datetime
+from pathlib import Path
+import sqlite3
+import re
 
-CREATE TABLE IF NOT EXISTS patients (
-    patient_id TEXT NOT NULL PRIMARY KEY COLLATE NOCASE,
-    full_name TEXT NOT NULL,
-    age INTEGER NOT NULL CHECK (typeof(age) = 'integer' AND age BETWEEN 0 AND 130),
-    gender TEXT NOT NULL CHECK (gender IN ('Male', 'Female', 'Other')),
-    phone TEXT NOT NULL,
-    address TEXT NOT NULL,
-    blood_group TEXT NOT NULL DEFAULT 'Unknown'
-        CHECK (blood_group IN ('A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown')),
-    status TEXT NOT NULL DEFAULT 'Active' CHECK (status IN ('Active', 'Inactive')),
-    registered_date TEXT NOT NULL,
-    registered_by INTEGER REFERENCES users(user_id)
-);
+from config import PREFIX, ROOT, ADMIN, RECEPTION_PAGES, RECEPTION_WRITE
+from validation import Invalid
 
-CREATE INDEX IF NOT EXISTS patients_registration_date ON patients(registered_date);
-"""
+ID_ERROR = "A patient with this ID already exists. Please review the existing patient records."
+
+
+def now():
+    return datetime.now().isoformat(sep=" ", timespec="seconds")
+
+
+def log(db, actor, action, target="", detail=""):
+    db.execute("INSERT INTO logs(stamp, actor, action, target, detail) VALUES(?,?,?,?,?)",
+               (now(), actor, action, target, detail))
+
+
+def get(db, table, record_id):
+    if table not in PREFIX:
+        raise Invalid("Unknown record type.")
+    item = db.execute(f"SELECT * FROM {table} WHERE id=?", (record_id,)).fetchone()
+    if not item:
+        raise Invalid(f"Record {record_id or 'selection'} is unavailable. Refresh and try again.")
+    return dict(item)
+
+
+def allocate(db, table, explicit=None):
+    prefix = PREFIX[table]
+    db.execute("INSERT OR IGNORE INTO counters(kind) VALUES(?)", (table,))
+    last = db.execute("SELECT last FROM counters WHERE kind=?", (table,)).fetchone()[0]
+    code = explicit if explicit is not None else f"{prefix}-{last+1:06d}"
+    try:
+        db.execute("INSERT INTO issued VALUES(?,?)", (table, code))
+    except sqlite3.IntegrityError:
+        raise Invalid(ID_ERROR if table == "patients" else "This ID has already been issued.") from None
+    match = re.fullmatch(prefix + "-([0-9]{1,17})", code)
+    if match:
+        db.execute("UPDATE counters SET last=max(last,?) WHERE kind=?", (int(match[1]), table))
+    return code
+
+
+def store(db, table, values, previous=None, explicit=None):
+    # Only service-defined table and field names enter the query text.
+    if table not in PREFIX:
+        raise Invalid("Unknown record type.")
+    if previous:
+        code = previous["id"]
+        assignments = ", ".join(f"{k}=?" for k in values)
+        db.execute(f"UPDATE {table} SET {assignments}, revision=revision+1 WHERE id=?",
+                   (*values.values(), code))
+    else:
+        code = allocate(db, table, explicit)
+        columns = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        db.execute(f"INSERT INTO {table}(id,{columns}) VALUES(?,{marks})", (code, *values.values()))
+    return code
+
+
+def check_version(db, table, original):
+    if original is None:
+        return None
+    saved = get(db, table, original["id"])
+    if saved["revision"] != original["revision"]:
+        raise Invalid("This record changed in another window. Refresh before making changes.")
+    return saved
 
 
 class Database:
@@ -43,20 +82,23 @@ class Database:
     def __init__(self, path=DATABASE_PATH):
         self.path = Path(path).resolve()
 
+        self.initialize()
+
     def initialize(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.transaction(write=True) as connection:
-            for statement in SCHEMA.strip().split(";"):
-                if statement.strip():
-                    connection.execute(statement)
+            from migration import initialize
+            initialize(self, connection)
 
     @contextmanager
-    def transaction(self, *, write=False):
+    def transaction(self, write=False):
         """Commit successful work and roll back if any statement fails."""
         connection = sqlite3.connect(self.path, timeout=5)
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
+            from validation import age
+            connection.create_function("age_years", 1, lambda dob: age(dob) if dob else None)
             connection.create_function("casefold", 1, str.casefold, deterministic=True)
             # Reserve the write lock before checking permissions or invariants.
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
@@ -64,3 +106,43 @@ class Database:
                 yield connection
         finally:
             connection.close()
+
+class SessionExpired(Invalid):
+    pass
+
+
+class Authorized:
+    def __init__(self, database, auth):
+        self.database = database
+        self.auth = auth
+        self.user = auth.current_user()
+
+    @property
+    def admin(self):
+        return self.user.role == ADMIN
+
+    @property
+    def actor(self):
+        return self.user.user_id
+
+    def allowed(self, page, write=False):
+        return self.admin or page in (RECEPTION_WRITE if write else RECEPTION_PAGES)
+
+    @contextmanager
+    def access(self, page, write=False, admin_only=False):
+        from auth import AccessDenied
+        with self.database.transaction(write) as db:
+            try:
+                current = self.auth.require_user(db)
+            except AccessDenied as error:
+                raise SessionExpired(str(error)) from error
+            if self.actor != current.user_id or current.role != self.user.role:
+                raise SessionExpired("Please sign in again.")
+            if (admin_only and not self.admin) or not self.allowed(page, write):
+                raise Invalid("This operation requires an administrator.")
+            try:
+                yield db
+            except sqlite3.IntegrityError as error:
+                if "FOREIGN KEY" in str(error):
+                    raise Invalid("Linked records exist. Change the status instead of deleting.") from error
+                raise

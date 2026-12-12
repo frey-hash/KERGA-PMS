@@ -6,6 +6,8 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import date
+from patients import DuplicateReview
+from unittest.mock import patch
 from pathlib import Path
 
 from auth import AccessDenied, AuthenticationError, AuthService
@@ -16,12 +18,15 @@ from reporting import ReportService
 from validation import ValidationError
 
 
-class CarePointTests(unittest.TestCase):
+class KergaTests(unittest.TestCase):
     def setUp(self):
+        fast = patch("auth.PASSWORD_ITERATIONS", 1000)
+        fast.start()
+        self.addCleanup(fast.stop)
         sandbox = tempfile.TemporaryDirectory()
         self.addCleanup(sandbox.cleanup)
         self.directory = Path(sandbox.name)
-        self.database = Database(self.directory / "carepoint.db")
+        self.database = Database(self.directory / "kerga.db")
         self.database.initialize()
         self.auth = AuthService(self.database)
         self.patients = PatientService(self.database, self.auth)
@@ -30,7 +35,7 @@ class CarePointTests(unittest.TestCase):
         self.staff_password = secrets.token_urlsafe(18)
 
     def setup_admin(self, *, sign_in=True):
-        self.auth.setup_admin("CarePoint Owner", "Owner", self.admin_password, self.admin_password)
+        self.auth.setup_admin("Kerga Owner", "Owner", self.admin_password, self.admin_password)
         if sign_in:
             return self.auth.login("OWNER", self.admin_password)
 
@@ -40,9 +45,15 @@ class CarePointTests(unittest.TestCase):
 
     def patient(self, patient_id="CP-001", **changes):
         fields = {
-            "patient_id": patient_id, "full_name": "Selam Daba", "age": "30", "gender": "Female",
+            "patient_id": patient_id, "full_name": "Selam Daba", "dob": str(date(date.today().year-30, 1, 1)), "gender": "Female",
             "phone": "0912345678", "address": "Addis Ababa", "status": "Active",
         }
+        if "age" in changes:
+            years = int(changes.pop("age"))
+            fields["dob"] = str(date(date.today().year-years,1,1))
+        if patient_id in ("CP-002", "CP-003", "OLDER"):
+            fields.update(full_name="Other Person" if patient_id=="CP-002" else "Third Person",
+                          phone="0912345679" if patient_id=="CP-002" else "0912345670")
         fields.update(changes)
         return fields
 
@@ -58,7 +69,7 @@ class CarePointTests(unittest.TestCase):
         self.assertNotEqual(row["password_hash"], self.admin_password)
         self.assertEqual(len(bytes.fromhex(row["password_hash"])), 32)
         self.assertEqual(len(bytes.fromhex(row["password_salt"])), 32)
-        self.assertEqual(row["password_iterations"], PASSWORD_ITERATIONS)
+        self.assertEqual(row["password_iterations"], 1000)
 
     def test_setup_requires_long_matching_passwords(self):
         with self.assertRaisesRegex(ValidationError, "12 characters"):
@@ -131,8 +142,10 @@ class CarePointTests(unittest.TestCase):
             with self.assertRaises(AccessDenied):
                 action()
         self.assertFalse((self.directory / "records.csv").exists())
-        self.patients.register(self.patient())
-        self.patients.update("CP-001", self.patient(age=31))
+        data = self.patient()
+        data.pop("patient_id")
+        code = self.patients.register(data)
+        self.patients.update(code, self.patient(age=31))
         self.assertEqual(self.patients.search()[0]["age"], 31)
         self.assertEqual(self.reports.statistics()[0]["total"], 1)
 
@@ -161,7 +174,7 @@ class CarePointTests(unittest.TestCase):
 
     def test_blank_required_patient_fields_are_rejected(self):
         self.setup_admin()
-        for field in ("patient_id", "full_name", "age", "gender", "phone", "address"):
+        for field in ("patient_id", "full_name", "dob", "gender", "phone", "address"):
             with self.subTest(field=field):
                 data = self.patient()
                 data[field] = " "
@@ -174,15 +187,18 @@ class CarePointTests(unittest.TestCase):
         self.patients.register(self.patient())
         with self.assertRaisesRegex(ValidationError, "already exists"):
             self.patients.register(self.patient("  cp-001 "))
-        self.patients.register(self.patient("CP-002"))
+        data = dict(self.patient(), patient_id="CP-002")
+        with self.assertRaises(DuplicateReview) as warning:
+            self.patients.register(data)
+        self.patients.register(data, confirmed=warning.exception.ticket, reason="Identities verified")
         self.assertEqual(len(self.patients.search()), 2)
 
     def test_invalid_age_rejected_and_130_accepted(self):
         self.setup_admin()
-        for age in ("-1", "131", "2.5", "ten"):
+        for age in ("-1", "1800-01-01", "2.5", "ten"):
             with self.subTest(age=age):
-                with self.assertRaisesRegex(ValidationError, "whole number"):
-                    self.patients.register(self.patient(age=age))
+                with self.assertRaises(ValidationError):
+                    self.patients.register(self.patient(dob=age))
         self.patients.register(self.patient(age=130))
         self.assertEqual(self.patients.get("CP-001")["age"], 130)
 
@@ -198,7 +214,10 @@ class CarePointTests(unittest.TestCase):
     def test_search_id_name_phone_gender_and_status(self):
         self.setup_admin()
         self.patients.register(self.patient(full_name="Éden Daba", phone="+251912345678"))
-        self.patients.register(self.patient("CP-002", gender="Male", status="Inactive"))
+        data = self.patient("CP-002", full_name="Other Daba", gender="Male", status="Inactive", phone="0912345678")
+        with self.assertRaises(DuplicateReview) as warning:
+            self.patients.register(data)
+        self.patients.register(data, confirmed=warning.exception.ticket)
         self.assertEqual([row["patient_id"] for row in self.patients.search("cp-001")], ["CP-001"])
         self.assertEqual([row["patient_id"] for row in self.patients.search("ÉDEN")], ["CP-001"])
         self.assertEqual(len(self.patients.search("09 1234 5678")), 2)
@@ -217,7 +236,7 @@ class CarePointTests(unittest.TestCase):
         admin = self.setup_admin()
         self.patients.register(self.patient())
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered_date = ? WHERE patient_id = ?",
+            connection.execute("UPDATE patients SET registered = ? WHERE id = ?",
                                ("2024-01-04", "CP-001"))
         self.patients.update("cp-001", self.patient("OTHER", age=35, status="Inactive"))
         updated = self.patients.get("CP-001")
@@ -280,22 +299,22 @@ class CarePointTests(unittest.TestCase):
         self.patients.register(self.patient("CP-002", gender="Male", status="Inactive"))
         self.patients.register(self.patient("CP-003", gender="Other"))
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered_date = ? WHERE patient_id = ?",
+            connection.execute("UPDATE patients SET registered = ? WHERE id = ?",
                                ("2000-01-10", "CP-002"))
         stats, recent = self.patients.dashboard()
         self.assertEqual({key: stats[key] for key in ("total", "male", "female", "other", "today", "active", "inactive")},
                          {"total": 3, "male": 1, "female": 1, "other": 1, "today": 2, "active": 2, "inactive": 1})
         self.assertEqual([row["patient_id"] for row in recent], ["CP-003", "CP-001", "CP-002"])
-        self.patients.update("CP-003", self.patient(gender="Female"))
+        self.patients.update("CP-003", self.patient("CP-003",gender="Female"))
         self.patients.delete(["CP-001"])
         self.assertEqual(self.patients.dashboard()[0]["female"], 1)
 
     def test_date_filtered_reports_age_groups_and_safe_csv_export(self):
         self.setup_admin()
-        self.patients.register(self.patient("CSV-ID", full_name='=Example, "quoted"', age=12))
+        self.patients.register(self.patient("CSV-ID", address='=Example, "quoted"', age=12))
         self.patients.register(self.patient("OLDER", age=65))
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered_date = ? WHERE patient_id = ?",
+            connection.execute("UPDATE patients SET registered = ? WHERE id = ?",
                                ("2024-01-05", "CSV-ID"))
         summary, daily = self.reports.statistics("2024-01-05", "2024-01-05")
         self.assertEqual(summary["total"], 1)
@@ -308,6 +327,6 @@ class CarePointTests(unittest.TestCase):
         self.assertEqual(self.reports.export(target, "2024-01-05", "2024-01-05"), 1)
         with target.open(encoding="utf-8-sig", newline="") as handle:
             output = list(csv.DictReader(handle))
-        self.assertEqual(output[0]["Full name"], "'=Example, \"quoted\"")
+        self.assertEqual(output[0]["Address"], "'=Example, \"quoted\"")
         self.assertEqual(output[0]["Patient ID"], "CSV-ID")
         self.assertEqual(len(output), 1)

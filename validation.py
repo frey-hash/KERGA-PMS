@@ -44,39 +44,6 @@ def compact_phone(value):
     return re.sub(r"[\s().-]", "", value)
 
 
-def validate_phone(value):
-    phone = compact_phone(required(value, "Phone number"))
-    if not re.fullmatch(r"(?:0|\+251)[1-9][0-9]{8}", phone):
-        raise ValidationError("Enter an Ethiopian phone number such as 0912345678 or +251912345678.")
-    return phone
-
-
-def validate_patient(fields, *, patient_id=None):
-    """Prepare editable patient fields and reject incomplete or invalid data."""
-    patient_id = normalize_patient_id(patient_id if patient_id is not None else fields.get("patient_id"))
-    full_name = required(fields.get("full_name"), "Full name")
-    age_text = required(fields.get("age"), "Age")
-    age_digits = age_text.lstrip("0") or "0"
-    if not re.fullmatch(r"[0-9]{1,3}", age_digits) or int(age_digits) > 130:
-        raise ValidationError("Age must be a whole number from 0 to 130.")
-    gender = fields.get("gender")
-    if gender not in GENDERS:
-        raise ValidationError("Select a gender.")
-    phone = validate_phone(fields.get("phone"))
-    address = required(fields.get("address"), "Address")
-    blood_group = str(fields.get("blood_group") or "").strip() or "Unknown"
-    if blood_group not in BLOOD_GROUPS:
-        raise ValidationError("Select a valid blood group.")
-    status = fields.get("status", "Active")
-    if status not in STATUSES:
-        raise ValidationError("Select Active or Inactive for the patient status.")
-    return {
-        "patient_id": patient_id, "full_name": full_name, "age": int(age_digits),
-        "gender": gender, "phone": phone, "address": address,
-        "blood_group": blood_group, "status": status,
-    }
-
-
 def validate_date_range(start, end):
     """Return inclusive ISO dates, using None for omitted endpoints."""
     dates = []
@@ -93,3 +60,96 @@ def validate_date_range(start, end):
     if start and end and start > end:
         raise ValidationError("From date must be on or before To date.")
     return start, end
+
+
+Invalid = ValidationError
+from datetime import datetime
+import unicodedata as ud
+from decimal import Decimal
+
+
+
+
+
+def clean(value):
+    return " ".join(ud.normalize("NFC", str(value if value is not None else "")).split())
+
+
+def key(value):
+    return clean(value).casefold()
+
+
+def field(value, label, limit=160, required=True):
+    s = clean(value)
+    if required and not s:
+        raise Invalid(f"{label} is required.")
+    if len(s) > limit or "\x00" in s:
+        raise Invalid(f"Check {label.lower()} (maximum {limit} characters).")
+    return s
+
+
+def person(value):
+    name = field(value, "Full name")
+    if not any(c.isalpha() for c in name) or any(
+        ud.category(c)[0] not in "LM" and c not in " .'-’፡" for c in name
+    ):
+        raise Invalid("Use letters, spaces, apostrophes or hyphens for the full name.")
+    return name
+
+
+def choice(value, allowed, label):
+    if value not in allowed:
+        raise Invalid(f"Choose a valid {label}.")
+    return value
+
+
+def phone(value):
+    number = re.sub(r"[\s()\-]", "", clean(value))
+    match = re.fullmatch(r"(?:0|\+251)([79][0-9]{8})", number)
+    if not match:
+        raise Invalid("Enter an Ethiopian phone number, e.g. 0912 345 678 or +251 712 345 678.")
+    return "+251" + match.group(1)
+
+
+def iso(value, label="Date"):
+    s = clean(value)
+    try:
+        d = date.fromisoformat(s)
+        if d.isoformat() == s:
+            return d
+    except ValueError:
+        pass
+    raise Invalid(f"{label} must be a valid date in YYYY-MM-DD format.")
+
+
+def age(dob, today=None):
+    if not dob:
+        return "Unknown"
+    born = iso(dob, "Date of birth")
+    now = today or date.today()
+    if born > now:
+        raise Invalid("Date of birth cannot be in the future.")
+    years = now.year - born.year - ((now.month, now.day) < (born.month, born.day))
+    if years > 130:
+        raise Invalid("Please check the birth date. Maximum age is 130 years.")
+    return years
+
+
+def slot(day, hour):
+    d = iso(day, "Appointment date")
+    if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", clean(hour)):
+        raise Invalid("Use a valid 24-hour time, e.g. 13:30.")
+    return datetime.combine(d, datetime.strptime(clean(hour), "%H:%M").time())
+
+
+def cents(value):
+    s = clean(value)
+    if not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,2})?", s):
+        raise Invalid("Enter a non-negative ETB amount with at most two decimal places.")
+    return int(Decimal(s) * 100)
+
+
+def money(n):
+    return f"{n // 100}.{n % 100:02d}"
+
+
