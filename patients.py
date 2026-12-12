@@ -1,5 +1,7 @@
 """Registration, staged duplicate review and atomic final save."""
+
 from dataclasses import dataclass
+
 import validation as v
 from config import BLOOD, GENDERS, PATIENT_STATUS
 from database import Authorized, check_version, log, now, store
@@ -23,11 +25,17 @@ def demographics(data):
     dob = v.field(data.get("dob"), "Date of birth")
     v.age(dob)
     name = v.person(data.get("name"))
-    return dict(name=name, name_key=v.key(name), dob=dob, phone=v.phone(data.get("phone")),
-                gender=v.choice(data.get("gender"), GENDERS, "gender"),
-                blood=v.choice(data.get("blood"), BLOOD, "blood group"),
-                address=v.field(data.get("address"), "Address", 300),
-                status=v.choice(data.get("status"), PATIENT_STATUS, "status"), phone_review=0)
+    return dict(
+        name=name,
+        name_key=v.key(name),
+        dob=dob,
+        phone=v.phone(data.get("phone")),
+        gender=v.choice(data.get("gender"), GENDERS, "gender"),
+        blood=v.choice(data.get("blood"), BLOOD, "blood group"),
+        address=v.field(data.get("address"), "Address", 300),
+        status=v.choice(data.get("status"), PATIENT_STATUS, "status"),
+        phone_review=0,
+    )
 
 
 def level(patient, other):
@@ -45,16 +53,21 @@ def review_required(db, values, old):
     my_id = old["id"] if old else None
     subject = (my_id, values["name_key"], values["dob"], values["gender"], values["phone"])
     matches = []
-    rows = db.execute("""
+    rows = db.execute(
+        """
         SELECT id,name,name_key,dob,gender,phone,registered,revision FROM patients
         WHERE (phone=? OR (name_key=? AND dob=?)) AND (? IS NULL OR id<>?)
         ORDER BY id
-    """, (values["phone"], values["name_key"], values["dob"], my_id, my_id))
+    """,
+        (values["phone"], values["name_key"], values["dob"], my_id, my_id),
+    )
     for row in rows:
         rank = level(values, row)
         # Reassess changed identifiers without repeating a shared contact warning.
-        if old and (all(old[k] == values[k] for k in ("phone", "name_key", "gender", "dob"))
-                    or (rank == 2 and old["phone"] == values["phone"])):
+        if old and (
+            all(old[k] == values[k] for k in ("phone", "name_key", "gender", "dob"))
+            or (rank == 2 and old["phone"] == values["phone"])
+        ):
             continue
         matches.append(dict(row, level=rank))
     if matches:
@@ -63,14 +76,17 @@ def review_required(db, values, old):
 
 class Patients(Authorized):
     def save_patient(self, data, original=None, *, confirmed=None, reason="", explicit=None):
-        values = demographics(data)
+        if explicit is not None:
+            explicit = v.field(explicit, "Patient ID", 100)
         with self.access("patients", True) as db:
             if explicit is not None:
                 if not self.admin or original:
                     raise v.Invalid("Explicit IDs require administrator import access.")
                 if db.execute("SELECT 1 FROM issued WHERE kind='patients' AND id=?", (explicit,)).fetchone():
                     from database import ID_ERROR
+
                     raise v.Invalid(ID_ERROR)
+            values = demographics(data)
             old = check_version(db, "patients", original)
             review = review_required(db, values, old)
             if review:
@@ -85,6 +101,11 @@ class Patients(Authorized):
             log(db, self.actor, action, code)
             if review:
                 ids = ", ".join(r["id"] for r in review.rows)
-                log(db, self.actor, f"Duplicate override · {action}", code,
-                    f"Level {review.level} · {ids}" + (f" · {reason}" if reason else ""))
+                log(
+                    db,
+                    self.actor,
+                    f"Duplicate override · {action}",
+                    code,
+                    f"Level {review.level} · {ids}" + (f" · {reason}" if reason else ""),
+                )
         return code

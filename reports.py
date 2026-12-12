@@ -1,121 +1,86 @@
-"""Patient reports and the administrator CSV export workflow."""
+"""Inclusive registration reports with daily detail and dynamic age groups."""
 
 from datetime import date
-from tkinter import filedialog, messagebox
+from tkinter import filedialog
 
-import customtkinter as ctk
+import customtkinter as c
 
-from config import ADMIN, BACKGROUND, BLUE, GRAY, TEAL_DARK
-from operations import AGE_GROUPS
-from ui import DataTable, button, card, entry, page_heading, secondary_button, stat_card, text
-
-BREAKDOWN = (
-    ("Gender", (("Male", "male"), ("Female", "female"), ("Other", "other"))),
-    ("Age groups", tuple(zip(AGE_GROUPS, ("age_0_12", "age_13_17", "age_18_39",
-                                          "age_40_59", "age_60_plus")))),
-)
+from dashboard import chart
+from ui import CARD, INK, Grid, button, calendar_picker, entry, frame, label
 
 
-class ReportsPage(ctk.CTkFrame):
-    def __init__(self, parent, app, user):
-        super().__init__(parent, fg_color=BACKGROUND)
+class ReportsPage(c.CTkFrame):
+    def __init__(self, parent, app):
+        super().__init__(parent, fg_color="transparent")
         self.app = app
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(2, weight=1)
-        page_heading(self, "Reports", "Review registrations, demographics and patient status").grid(
-            row=0, column=0, sticky="ew", pady=(0, 12)
-        )
-
-        filters = card(self)
-        filters.grid(row=1, column=0, sticky="ew", pady=(0, 10))
-        filters.grid_columnconfigure(3, weight=1)
-        self.start = self._date_field(filters, "From date", 0)
-        self.end = self._date_field(filters, "To date", 1)
-        button(filters, "Refresh reports", self.refresh, width=110).grid(
-            row=1, column=2, padx=(2, 6), pady=(0, 10), sticky="w"
-        )
-        secondary_button(filters, "Clear dates", self.clear_dates, width=90).grid(
-            row=1, column=3, padx=(0, 6), pady=(0, 10), sticky="w"
-        )
-        if user.role == ADMIN:
-            button(filters, "Export CSV", self.export, width=95, color=BLUE, hover="#1D4ED8").grid(
-                row=1, column=4, padx=12, pady=(0, 10), sticky="e"
+        form = frame(self, CARD, 14, 1)
+        form.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        form.grid_columnconfigure(5, weight=1)
+        self.dates = []
+        for i, name in enumerate(["From date", "To date"]):
+            field = entry(form, name, width=137)
+            field.grid(row=0, column=i * 2, padx=(14, 4), pady=16)
+            button(
+                form, "", lambda e=field: calendar_picker(self, e), "calendar-days", "soft", height=40
+            ).grid(row=0, column=i * 2 + 1)
+            self.dates.append(field)
+        button(form, "Apply", self.refresh, width=86).grid(row=0, column=4, padx=(12, 0))
+        button(form, "All dates", self.clear, kind="quiet").grid(row=0, column=5, sticky="w", padx=4)
+        if app.clinic.admin:
+            button(form, "Export CSV", self.export, "download", "outline", width=130).grid(
+                row=0, column=6, padx=14
             )
-
-        self.results = ctk.CTkFrame(self, fg_color="transparent")
-        self.results.grid(row=2, column=0, sticky="nsew")
-        self.results.grid_columnconfigure((0, 1, 2, 3), weight=1, uniform="totals")
-        self.results.grid_rowconfigure(1, weight=1)
+        self.metrics = label(self, "", 15, True, INK)
+        self.metrics.grid(row=1, column=0, sticky="w", pady=(4, 14), padx=3)
+        pane = frame(self)
+        pane.grid(row=2, column=0, sticky="nsew")
+        pane.grid_columnconfigure(0, weight=2, uniform="col")
+        pane.grid_columnconfigure(1, weight=3, uniform="col")
+        pane.grid_rowconfigure(0, weight=1)
+        daily = frame(pane, CARD, 14, 1)
+        daily.grid(row=0, column=0, padx=(0, 7), sticky="nsew")
+        daily.grid_columnconfigure(0, weight=1)
+        daily.grid_rowconfigure(1, weight=1)
+        label(daily, "Daily registrations", 16, True, INK).grid(row=0, column=0, padx=19, pady=15, sticky="w")
+        self.daily_table = Grid(daily, [("registered_date", "Date", 120), ("count", "Patients", 90)])
+        self.daily_table.grid(row=1, column=0, sticky="nsew", padx=14, pady=(0, 15))
+        self.chart = frame(pane, CARD, 14, 1)
+        self.chart.grid(row=0, column=1, sticky="nsew", padx=(7, 0))
+        self.chart.grid_columnconfigure(0, weight=1)
+        self.chart.grid_rowconfigure(1, weight=1)
+        label(self.chart, "Age distribution", 16, True, INK).grid(
+            row=0, column=0, padx=19, pady=15, sticky="w"
+        )
         self.refresh()
 
-    def _date_field(self, parent, label, column):
-        text(parent, label, size=11, weight="bold").grid(
-            row=0, column=column, padx=(12, 6), pady=(5, 0), sticky="w"
-        )
-        field = entry(parent, width=133, placeholder_text="YYYY-MM-DD")
-        field.grid(row=1, column=column, padx=(12, 6), pady=(0, 10), sticky="w")
-        field.bind("<Return>", lambda _event: self.refresh())
-        return field
+    def clear(self):
+        for e in self.dates:
+            e.delete(0, "end")
+        self.refresh()
 
     def refresh(self):
-        success, result = self.app.perform(self.app.reports.statistics, self.start.get(), self.end.get())
-        if not success:
-            return False
-        stats, daily = result
-        for widget in self.results.winfo_children():
-            widget.destroy()
-        for column, (label, key) in enumerate((
-            ("Total patients", "total"), ("Active patients", "active"),
-            ("Inactive patients", "inactive"), ("Registered today", "today"),
-        )):
-            stat_card(self.results, label, stats[key], BLUE if key == "today" else TEAL_DARK).grid(
-                row=0, column=column, sticky="nsew", padx=(0, 8) if column < 3 else 0, pady=(0, 10)
+        stats, rows = self.app.reports.statistics(*(e.get() for e in self.dates))
+        self.metrics.configure(
+            text="      ".join(
+                f"{name.title()}   {stats[name]:,}"
+                for name in ("total", "active", "inactive", "male", "female", "other")
             )
-
-        breakdown = card(self.results)
-        breakdown.grid(row=1, column=0, columnspan=2, sticky="nsew", padx=(0, 8))
-        breakdown.grid_columnconfigure((0, 1), weight=1, uniform="breakdown")
-        for column, (title, values) in enumerate(BREAKDOWN):
-            section = ctk.CTkFrame(breakdown, fg_color="transparent")
-            section.grid(row=0, column=column, sticky="nsew", padx=13, pady=10)
-            section.grid_columnconfigure(0, weight=1)
-            text(section, title, size=15, weight="bold").grid(row=0, column=0, columnspan=2, sticky="w")
-            for row, (label, key) in enumerate(values, start=1):
-                text(section, label, color=GRAY).grid(row=row, column=0, sticky="w", pady=1)
-                text(section, f"{stats[key]:,}", weight="bold").grid(row=row, column=1, sticky="e", pady=1)
-
-        panel = card(self.results)
-        panel.grid(row=1, column=2, columnspan=2, sticky="nsew")
-        panel.grid_columnconfigure(0, weight=1)
-        panel.grid_rowconfigure(1, weight=1)
-        text(panel, "Daily registrations", size=15, weight="bold").grid(
-            row=0, column=0, sticky="w", padx=13, pady=(10, 5)
         )
-        self.daily_table = DataTable(panel, (("registered_date", "Date", 130),
-                                            ("count", "Patients", 95)), selection="none", rows=5)
-        self.daily_table.grid(row=1, column=0, sticky="nsew", padx=12, pady=(0, 10))
-        self.daily_table.fill(daily)
-        if not daily:
-            text(panel, "No registrations in this date range.", color=GRAY).grid(
-                row=2, column=0, sticky="w", padx=13, pady=(0, 8)
-            )
-        return True
-
-    def clear_dates(self):
-        self.start.delete(0, "end")
-        self.end.delete(0, "end")
-        self.refresh()
+        self.daily_table.fill(rows, "No registrations in this period")
+        values = [v for k, v in stats.items() if k.startswith("age_")]
+        chart(self.chart, values, ["0–12", "13–17", "18–39", "40–59", "60+", "Unknown"], bar=True)
 
     def export(self):
-        if not self.refresh():
-            return
-        filename = filedialog.asksaveasfilename(
-            parent=self.app, title="Export patient records", defaultextension=".csv",
-            initialfile=f"carepoint-patients-{date.today().isoformat()}.csv",
-            filetypes=[("CSV files", "*.csv")],
+        self.refresh()
+        path = filedialog.asksaveasfilename(
+            parent=self,
+            title="KERGA — Export patient registrations",
+            initialfile=f"KERGA-Patients-{date.today()}.csv",
+            defaultextension=".csv",
+            filetypes=[("CSV", "*.csv")],
         )
-        if filename:
-            success, count = self.app.perform(self.app.reports.export, filename, self.start.get(), self.end.get())
-            if success:
-                label = "patient record" if count == 1 else "patient records"
-                messagebox.showinfo("Export complete", f"Exported {count:,} {label} to CSV.", parent=self.app)
+        if path:
+            count = self.app.reports.export(path, *(e.get() for e in self.dates))
+            self.app.notify(f"Exported {count} patient records")

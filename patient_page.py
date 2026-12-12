@@ -1,86 +1,162 @@
-"""Combine registration, patient records, editing and deletion in one page."""
+"""Patient overview and role-aware linked history."""
 
-from tkinter import messagebox
+import customtkinter as c
 
-import customtkinter as ctk
-
-from config import ADMIN, BACKGROUND
-from records import PatientRecords
-from registration import PatientForm
-from ui import card, page_heading
+from config import NAV
+from records import COLUMNS
+from registration import edit_dialog
+from ui import ACCENT, CARD, INK, MUTED, SOFT, Grid, Modal, button, frame, label
 
 
-class PatientPage(ctk.CTkFrame):
-    def __init__(self, parent, app, user):
-        super().__init__(parent, fg_color=BACKGROUND)
-        self.app = app
-        self.grid_columnconfigure(0, minsize=315)
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(1, weight=1)
-        page_heading(self, "Manage patients", "Register patients and maintain existing records").grid(
-            row=0, column=0, columnspan=2, sticky="ew", pady=(0, 12)
-        )
-        form_card = card(self)
-        form_card.grid(row=1, column=0, sticky="nsew", padx=(0, 11))
-        form_card.grid_columnconfigure(0, weight=1)
-        form_card.grid_rowconfigure(0, weight=1)
-        self.form = PatientForm(form_card, self.save_patient)
-        self.form.grid(row=0, column=0, sticky="nsew", padx=(8, 5), pady=8)
+def info(parent, fields):
+    panel = c.CTkScrollableFrame(parent, fg_color=CARD)
+    panel.grid(row=0, column=0, sticky="nsew")
+    panel.grid_columnconfigure((0, 1), weight=1, uniform="pair")
+    for i, (name, value) in enumerate(fields):
+        box = frame(panel)
+        box.grid(row=i // 2, column=i % 2, sticky="nw", padx=12, pady=6)
+        label(box, name, 12, fg=MUTED).grid(row=0, column=0, sticky="w")
+        label(
+            box,
+            str(value if value not in (None, "") else "Unknown"),
+            14,
+            True,
+            INK,
+            wraplength=335,
+            justify="left",
+        ).grid(row=1, column=0, sticky="w")
 
-        record_card = card(self)
-        record_card.grid(row=1, column=1, sticky="nsew")
-        record_card.grid_columnconfigure(0, weight=1)
-        record_card.grid_rowconfigure(0, weight=1)
-        self.records = PatientRecords(record_card, app, can_delete=user.role == ADMIN,
-                                      on_edit=self.edit_selected, on_delete=self.delete_selected)
-        self.records.grid(row=0, column=0, sticky="nsew", padx=12, pady=9)
-        self.records.refresh()
 
-    def edit_selected(self):
-        selected = self.records.tree.selection()
-        if len(selected) != 1:
-            messagebox.showwarning("Select a patient", "Select exactly one patient record to edit.", parent=self.app)
+def record_view(parent, app, table, row):
+    win = Modal(parent, NAV[table][0], 815, 520)
+    win.grid_rowconfigure(1, weight=1)
+    label(win, NAV[table][0] + "   ·   " + str(row["id"]), 20, True, INK).grid(
+        row=0, column=0, padx=24, pady=20, sticky="w"
+    )
+    pane = frame(win)
+    pane.grid(row=1, column=0, padx=12, sticky="nsew")
+    pane.grid_rowconfigure(0, weight=1)
+    pane.grid_columnconfigure(0, weight=1)
+    extra = (
+        ["patient_id", "doctor_id", "created_by", "created", "updated"]
+        if table in ("appointments", "medical", "bills")
+        else []
+    )
+    fields = [(title, row[k]) for k, title, _ in COLUMNS[table]] + [
+        (k.replace("_", " ").title(), row[k]) for k in extra if k in row
+    ]
+    info(pane, fields)
+    footer = frame(win)
+    footer.grid(row=2, column=0, padx=24, pady=20, sticky="e")
+    if row.get("patient_id"):
+        button(
+            footer,
+            "Open Patient",
+            lambda: details(win, app, row["patient_id"], readonly=True),
+            "users",
+            "soft",
+            width=153,
+        ).grid(row=0, column=0, padx=10)
+    button(footer, "Close", win.close, kind="outline").grid(row=0, column=1)
+    return win
+
+
+def details(parent, app, code, readonly=False):
+    win = Modal(parent, "Patient details", 920, 610)
+    win.grid_rowconfigure(1, weight=1)
+    header = frame(win)
+    header.grid(row=0, column=0, sticky="ew", padx=25, pady=(18, 2))
+    header.grid_columnconfigure(0, weight=1)
+    heading = label(header, "", 21, True, INK, wraplength=630, justify="left")
+    heading.grid(row=0, column=0, sticky="w")
+    badge = label(header, "", 13, True, ACCENT)
+    badge.grid(row=0, column=1)
+    tabs = c.CTkTabview(
+        win,
+        fg_color=CARD,
+        segmented_button_selected_color=("#9AE1D7", "#087E75"),
+        segmented_button_selected_hover_color="#08776B",
+        segmented_button_unselected_color=SOFT,
+        segmented_button_unselected_hover_color=SOFT,
+        segmented_button_fg_color=SOFT,
+        text_color=INK,
+        anchor="nw",
+    )
+    tabs.grid(row=1, column=0, sticky="nsew", padx=17)
+    win.tabs = tabs
+    names = {
+        "patients": "Overview",
+        "appointments": "Appointments",
+        "medical": "Medical History",
+        "bills": "Billing History",
+    }
+    for table, name in names.items():
+        if table == "patients" or not readonly and app.clinic.allowed(table):
+            tab = tabs.add(name)
+            tab.grid_rowconfigure(0, weight=1)
+            tab.grid_columnconfigure(0, weight=1)
+
+    def load():
+        win.record = row = app.clinic.find("patients", code)
+        heading.configure(text=row["name"] + "   ·   " + code)
+        badge.configure(text=row["status"])
+        overview = tabs.tab("Overview")
+        for widget in overview.winfo_children():
+            widget.destroy()
+        fields = [(title, row[k]) for k, title, _ in COLUMNS["patients"] if k not in ("id", "name")]
+        if row["legacy_age"] is not None:
+            fields.append(("Historical age at migration", row["legacy_age"]))
+        info(overview, fields)
+        if readonly:
             return
-        success, patient = self.app.perform(self.app.patients.get, selected[0])
-        if success:
-            self.form.load(patient)
+        for table, name in list(names.items())[1:]:
+            if app.clinic.allowed(table):
+                tab = tabs.tab(name)
+                for widget in tab.winfo_children():
+                    widget.destroy()
 
-    def save_patient(self, editing_id, fields):
-        if editing_id is None:
-            success, patient_id = self.app.perform(self.app.patients.register, fields)
-            if success:
-                self.records.show_all()
-                self.form.clear()
-                messagebox.showinfo("Patient registered", f"Patient {patient_id} was registered successfully.",
-                                    parent=self.app)
-            return
-        if self.records.tree.selection() != (editing_id,):
-            messagebox.showwarning("Select the patient being edited",
-                                   "Select only the patient whose details are in the form.", parent=self.app)
-            return
-        success, _ = self.app.perform(self.app.patients.update, editing_id, fields)
-        if success:
-            self.records.refresh()
-            self.form.clear()
-            messagebox.showinfo("Patient updated", f"Patient {editing_id} was updated successfully.", parent=self.app)
+                def open_row(t=table, area=tab):
+                    record_view(win, app, t, area.gridview.one())
 
-    def delete_selected(self):
-        selected = self.records.tree.selection()
-        count = len(selected)
-        if not count:
-            messagebox.showwarning("Select patients", "Select at least one patient record to delete.", parent=self.app)
-            return
-        if count == 1:
-            name = self.records.tree.set(selected[0], "full_name")
-            prompt = f"Delete {name} ({selected[0]})? This permanently removes the patient record."
-        else:
-            prompt = f"Delete the {count} selected patient records? This permanently removes those records."
-        if not messagebox.askyesno("Confirm patient deletion", prompt, parent=self.app, default=messagebox.NO):
-            return
-        success, deleted = self.app.perform(self.app.patients.delete, selected)
-        if success:
-            if self.form.editing_id in selected:
-                self.form.clear()
-            self.records.refresh()
-            label = "patient record" if deleted == 1 else "patient records"
-            messagebox.showinfo("Deletion complete", f"Deleted {deleted} {label}.", parent=self.app)
+                grid = tab.gridview = Grid(
+                    tab, [col for col in COLUMNS[table] if col[0] != "patient"], open_row, single=True
+                )
+                grid.grid(row=0, column=0, sticky="nsew", pady=(15, 0))
+                grid.fill(app.clinic.rows(table, code), "No " + name.lower() + " yet")
+
+    load()
+
+    def refresh():
+        load()
+        app.refresh()
+
+    controls = frame(win)
+    controls.grid(row=2, column=0, padx=24, pady=18, sticky="ew")
+    controls.grid_columnconfigure(5, weight=1)
+    if not readonly:
+        for i, (table, caption) in enumerate(
+            [
+                ("patients", "Edit Patient"),
+                ("appointments", "Schedule Appointment"),
+                ("medical", "Add Medical Record"),
+                ("bills", "Create Bill"),
+            ]
+        ):
+            if app.clinic.allowed(table, True):
+
+                def action(t=table):
+                    edit_dialog(win, app, t, win.record if t == "patients" else None, code, refresh)
+
+                button(controls, caption, action, kind="blue" if i == 0 else "soft", width=120, size=12).grid(
+                    row=0, column=i, padx=(0, 8)
+                )
+
+    def back():
+        win.close()
+        if not readonly and app.destination != "patients":
+            app.navigate("patients")
+
+    button(controls, "Close" if readonly else "Back to Records", back, kind="outline", width=138).grid(
+        row=0, column=6
+    )
+    return win

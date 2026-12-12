@@ -44,6 +44,7 @@ class ReportService:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
         from database import log
+
         with self.patients.database.transaction(write=True) as db:
             user = self.patients.auth.require_user(db, admin_only=True)
             log(db, user.user_id, "Exported patient CSV", str(len(rows)))

@@ -1,9 +1,11 @@
 """Input validation shared by all entry points."""
 
 import re
-from datetime import date
+import unicodedata as ud
+from datetime import date, datetime
+from decimal import Decimal
 
-from config import BLOOD_GROUPS, GENDERS, MIN_PASSWORD_LENGTH, STATUSES
+from config import MIN_PASSWORD_LENGTH
 
 
 class ValidationError(ValueError):
@@ -63,12 +65,6 @@ def validate_date_range(start, end):
 
 
 Invalid = ValidationError
-from datetime import datetime
-import unicodedata as ud
-from decimal import Decimal
-
-
-
 
 
 def clean(value):
@@ -105,7 +101,7 @@ def choice(value, allowed, label):
 
 def phone(value):
     number = re.sub(r"[\s()\-]", "", clean(value))
-    match = re.fullmatch(r"(?:0|\+251)([79][0-9]{8})", number)
+    match = re.fullmatch(r"(?:0|\+251)((?:[79][0-9]|11|22|25|33|34|46|47|57|58)[0-9]{7})", number)
     if not match:
         raise Invalid("Enter an Ethiopian phone number, e.g. 0912 345 678 or +251 712 345 678.")
     return "+251" + match.group(1)
@@ -151,5 +147,3 @@ def cents(value):
 
 def money(n):
     return f"{n // 100}.{n % 100:02d}"
-
-

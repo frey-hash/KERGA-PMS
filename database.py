@@ -1,17 +1,12 @@
 """SQLite schema and transaction management."""
 
+import re
 import sqlite3
 from contextlib import contextmanager
-from pathlib import Path
-
-from config import DATABASE_PATH
-
 from datetime import datetime
 from pathlib import Path
-import sqlite3
-import re
 
-from config import PREFIX, ROOT, ADMIN, RECEPTION_PAGES, RECEPTION_WRITE
+from config import ADMIN, DATABASE_PATH, PREFIX, RECEPTION_PAGES, RECEPTION_WRITE
 from validation import Invalid
 
 ID_ERROR = "A patient with this ID already exists. Please review the existing patient records."
@@ -22,8 +17,10 @@ def now():
 
 
 def log(db, actor, action, target="", detail=""):
-    db.execute("INSERT INTO logs(stamp, actor, action, target, detail) VALUES(?,?,?,?,?)",
-               (now(), actor, action, target, detail))
+    db.execute(
+        "INSERT INTO logs(stamp, actor, action, target, detail) VALUES(?,?,?,?,?)",
+        (now(), actor, action, target, detail),
+    )
 
 
 def get(db, table, record_id):
@@ -39,12 +36,12 @@ def allocate(db, table, explicit=None):
     prefix = PREFIX[table]
     db.execute("INSERT OR IGNORE INTO counters(kind) VALUES(?)", (table,))
     last = db.execute("SELECT last FROM counters WHERE kind=?", (table,)).fetchone()[0]
-    code = explicit if explicit is not None else f"{prefix}-{last+1:06d}"
+    code = explicit if explicit is not None else f"{prefix}-{last + 1:06d}"
     try:
         db.execute("INSERT INTO issued VALUES(?,?)", (table, code))
     except sqlite3.IntegrityError:
         raise Invalid(ID_ERROR if table == "patients" else "This ID has already been issued.") from None
-    match = re.fullmatch(prefix + "-([0-9]{1,17})", code)
+    match = re.fullmatch(prefix + "-([0-9]{1,17})", code, re.IGNORECASE)
     if match:
         db.execute("UPDATE counters SET last=max(last,?) WHERE kind=?", (int(match[1]), table))
     return code
@@ -57,8 +54,9 @@ def store(db, table, values, previous=None, explicit=None):
     if previous:
         code = previous["id"]
         assignments = ", ".join(f"{k}=?" for k in values)
-        db.execute(f"UPDATE {table} SET {assignments}, revision=revision+1 WHERE id=?",
-                   (*values.values(), code))
+        db.execute(
+            f"UPDATE {table} SET {assignments}, revision=revision+1 WHERE id=?", (*values.values(), code)
+        )
     else:
         code = allocate(db, table, explicit)
         columns = ", ".join(values)
@@ -88,6 +86,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.transaction(write=True) as connection:
             from migration import initialize
+
             initialize(self, connection)
 
     @contextmanager
@@ -98,6 +97,7 @@ class Database:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys = ON")
             from validation import age
+
             connection.create_function("age_years", 1, lambda dob: age(dob) if dob else None)
             connection.create_function("casefold", 1, str.casefold, deterministic=True)
             # Reserve the write lock before checking permissions or invariants.
@@ -106,6 +106,7 @@ class Database:
                 yield connection
         finally:
             connection.close()
+
 
 class SessionExpired(Invalid):
     pass
@@ -131,6 +132,7 @@ class Authorized:
     @contextmanager
     def access(self, page, write=False, admin_only=False):
         from auth import AccessDenied
+
         with self.database.transaction(write) as db:
             try:
                 current = self.auth.require_user(db)

@@ -1,13 +1,14 @@
-"""Opt-in fictional records for a new, separate CarePoint database."""
+"""Opt-in fictional records for a new, separate KERGA database."""
 
 import argparse
+from datetime import date, timedelta
 from getpass import getpass
 from pathlib import Path
 
 from auth import AuthService
+from clinic import Clinic
 from config import DATABASE_PATH
 from database import Database
-from operations import PatientService
 from validation import ValidationError, validate_account, validate_password
 
 FICTIONAL_PATIENTS = (
@@ -22,9 +23,63 @@ FICTIONAL_PATIENTS = (
 )
 
 
+def populate(clinic):
+    today = date.today()
+    ids = []
+    for index, record in enumerate(FICTIONAL_PATIENTS, start=1):
+        _, name, years, gender, blood_group, status, address = record
+        # These birthdays are fictional and used only in an explicitly created demo.
+        dob = date(today.year - years, index + 1, 10 + index)
+        ids.append(
+            clinic.save_patient(
+                dict(
+                    name=name,
+                    dob=dob.isoformat(),
+                    gender=gender,
+                    blood=blood_group,
+                    status=status,
+                    address=address,
+                    phone=f"090000{index:04d}",
+                )
+            )
+        )
+    doctor = clinic.save_doctor(
+        dict(name="Tigist Alemu", specialty="General practice", phone="0700000001", availability="Available")
+    )
+    clinic.save_doctor(
+        dict(name="Yosef Tadesse", specialty="Pediatrics", phone="0700000002", availability="Available")
+    )
+    for index, code in enumerate(ids[-3:]):
+        clinic.save_appointment(
+            dict(
+                patient_id=code,
+                doctor_id=doctor,
+                date=str(today + timedelta(days=1)),
+                time=f"{10 + index}:00",
+                status="Scheduled",
+                reason="Checkup",
+            )
+        )
+    clinic.save_medical(
+        dict(
+            patient_id=ids[-1],
+            doctor_id=doctor,
+            visit=str(today),
+            diagnosis="Routine checkup",
+            treatment="Follow-up scheduled",
+            notes="Fictional record",
+        )
+    )
+    clinic.save_bill(
+        dict(patient_id=ids[-1], service="Consultation", total="350.00", paid="200", billed=str(today))
+    )
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Create a separate database containing fictional CarePoint records.")
-    parser.add_argument("database", type=Path, help="path to a new, separate carepoint.db")
+    parser = argparse.ArgumentParser(
+        description="Create a separate database containing fictional KERGA records."
+    )
+    parser.add_argument("database", type=Path, help="path to a new, separate kerga-demo.db")
     args = parser.parse_args()
     path = args.database.resolve()
     if path == DATABASE_PATH.resolve() or path.exists():
@@ -46,14 +101,7 @@ def main():
     auth = AuthService(database)
     auth.setup_admin(full_name, username, password, confirmation)
     auth.login(username, password)
-    patients = PatientService(database, auth)
-    for index, record in enumerate(FICTIONAL_PATIENTS, start=1):
-        patient_id, name, age, gender, blood_group, status, address = record
-        patients.register({
-            "patient_id": patient_id, "full_name": name, "age": age, "gender": gender,
-            "blood_group": blood_group, "status": status, "address": address,
-            "phone": f"090000{index:04d}",
-        })
+    populate(Clinic(database, auth))
     print(f"Created {len(FICTIONAL_PATIENTS)} fictional patient records in {path}.")
 
 

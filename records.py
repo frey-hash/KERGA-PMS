@@ -1,116 +1,259 @@
-"""Patient records, search controls, and Treeview selection."""
+"""Search, filter, select and act on records in the current module."""
 
-from tkinter import messagebox
+from datetime import date
 
-import customtkinter as ctk
+import customtkinter as c
 
-from config import BLUE, GENDERS, GRAY, RED, STATUSES
-from operations import PATIENT_COLUMNS
-from ui import DataTable, button, combo, entry, secondary_button, text
+from clinic import matches
+from config import APPOINTMENT_STATUS, AVAILABILITY, GENDERS, NAV, PATIENT_STATUS, ROLE_LABELS
+from registration import ACTIONS, edit_dialog
+from ui import CARD, LINE, MUTED, Grid, button, combo, confirm, entry, frame, label
+from validation import Invalid
+
+COLUMNS = {
+    "patients": [
+        ("id", "Patient ID", 120),
+        ("name", "Full name", 180),
+        ("age", "Age", 64),
+        ("gender", "Gender", 89),
+        ("phone", "Phone", 145),
+        ("status", "Status", 95),
+        ("registered", "Registered", 116),
+        ("review", "Demographics", 150),
+        ("dob", "Birth date", 116),
+        ("blood", "Blood", 74),
+        ("address", "Address", 180),
+        ("registrar", "Registered by", 150),
+    ],
+    "doctors": [
+        ("id", "Doctor ID", 125),
+        ("name", "Full name", 175),
+        ("specialty", "Specialization", 155),
+        ("availability", "Availability", 135),
+        ("phone", "Phone", 145),
+    ],
+    "appointments": [
+        ("id", "Booking ID", 118),
+        ("date", "Date", 110),
+        ("time", "Time", 72),
+        ("patient", "Patient", 160),
+        ("doctor", "Doctor", 160),
+        ("status", "Status", 112),
+        ("minutes", "Minutes", 86),
+        ("reason", "Reason", 185),
+    ],
+    "medical": [
+        ("id", "Record ID", 118),
+        ("visit", "Visit date", 115),
+        ("patient", "Patient", 170),
+        ("doctor", "Doctor", 165),
+        ("diagnosis", "Diagnosis", 195),
+        ("treatment", "Treatment", 200),
+        ("notes", "Notes", 210),
+    ],
+    "bills": [
+        ("id", "Bill ID", 115),
+        ("billed", "Billed", 112),
+        ("patient", "Patient", 165),
+        ("service", "Service", 150),
+        ("total", "Total (ETB)", 112),
+        ("paid", "Paid", 95),
+        ("balance", "Balance", 105),
+        ("status", "Status", 95),
+    ],
+    "staff": [
+        ("id", "ID", 65),
+        ("name", "Full name", 175),
+        ("username", "Username", 135),
+        ("role", "Role", 140),
+        ("status", "Status", 100),
+        ("created", "Created", 120),
+    ],
+    "logs": [
+        ("stamp", "Date and time", 175),
+        ("actor", "Staff ID", 88),
+        ("action", "Activity", 275),
+        ("target", "Record", 115),
+        ("detail", "Details", 320),
+    ],
+}
+FILTERS = dict(
+    patients=PATIENT_STATUS + ("Needs review",),
+    doctors=AVAILABILITY,
+    appointments=APPOINTMENT_STATUS + ("Today",),
+    bills=("Unpaid", "Partial", "Paid"),
+    staff=PATIENT_STATUS,
+)
 
 
-class PatientRecords(ctk.CTkFrame):
-    def __init__(self, parent, app, *, can_delete, on_edit, on_delete):
-        super().__init__(parent, fg_color="transparent")
-        self.app = app
+class Records(c.CTkFrame):
+    def __init__(self, parent, app, table):
+        super().__init__(parent, fg_color=CARD, border_color=LINE, border_width=1, corner_radius=15)
+        self.app, self.table, self.session = app, table, app.clinic
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(3, weight=1)
-
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", pady=(0, 5))
-        header.grid_columnconfigure(0, weight=1)
-        text(header, "Patient records", size=17, weight="bold").grid(row=0, column=0, sticky="w")
-        self.count = text(header, "", size=12, color=GRAY)
-        self.count.grid(row=0, column=1, sticky="e")
-
-        search_row = ctk.CTkFrame(self, fg_color="transparent")
-        search_row.grid(row=1, column=0, sticky="ew")
-        search_row.grid_columnconfigure(0, weight=1)
-        self.search = entry(search_row, width=136, placeholder_text="Search by ID, name or phone")
-        self.search.grid(row=0, column=0, sticky="ew", padx=(0, 6))
-        self.search.bind("<Return>", lambda _event: self.refresh(notify=True))
-        button(search_row, "Search", lambda: self.refresh(notify=True), width=61).grid(
-            row=0, column=1, padx=(0, 6)
+        self.grid_rowconfigure(1, weight=1)
+        toolbar = frame(self)
+        toolbar.grid(row=0, column=0, padx=18, pady=18, sticky="ew")
+        toolbar.grid_columnconfigure(0, weight=1)
+        self.search = entry(toolbar, "Search " + NAV[table][0].lower() + "…", width=140)
+        self.search.grid(row=0, column=0, sticky="ew")
+        self.search.bind("<KeyRelease>", self.filter)
+        self.search.bind("<Return>", self.filter)
+        self.filters = []
+        if table == "patients":
+            self.gender = combo(toolbar, ("All genders",) + GENDERS, command=self.filter, width=131)
+            self.gender.grid(row=0, column=1, padx=(8, 0))
+            self.filters.append(self.gender)
+        if table in FILTERS:
+            self.status = combo(toolbar, ("All statuses",) + FILTERS[table], command=self.filter, width=141)
+            self.status.grid(row=0, column=2, padx=(8, 0))
+            self.filters.append(self.status)
+        button(toolbar, "", self.show_all, "refresh-cw", "outline", height=40, width=40).grid(
+            row=0, column=3, padx=(8, 0)
         )
-        secondary_button(search_row, "Show all", self.show_all, width=68).grid(row=0, column=2, padx=(0, 6))
-        secondary_button(search_row, "Refresh", lambda: self.refresh(preserve_selection=True), width=66).grid(
-            row=0, column=3
-        )
-
-        filters = ctk.CTkFrame(self, fg_color="transparent")
-        filters.grid(row=2, column=0, sticky="ew", pady=(7, 9))
-        self.gender = combo(filters, ("All genders", *GENDERS), width=120, command=self._apply_filter)
-        self.gender.set("All genders")
-        self.gender.grid(row=0, column=0, sticky="w", padx=(0, 6))
-        self.status = combo(filters, ("All statuses", *STATUSES), width=120, command=self._apply_filter)
-        self.status.set("All statuses")
-        self.status.grid(row=0, column=1, sticky="w")
-
-        self.table = DataTable(self, PATIENT_COLUMNS, selection="extended", horizontal=True, rows=7)
-        self.table.grid(row=3, column=0, sticky="nsew")
-        self.tree = self.table.tree
-        self.tree.bind("<Double-1>", lambda event: on_edit() if self.tree.identify_row(event.y) else None)
-        self.tree.bind("<<TreeviewSelect>>", self._show_selection)
-
-        self.feedback = text(self, "", color=GRAY, size=12, anchor="w")
-        self.feedback.grid(row=4, column=0, sticky="ew", pady=(3, 4))
-        actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.grid(row=5, column=0, sticky="ew")
-        button(actions, "Edit selected", on_edit, color=BLUE, hover="#1D4ED8", width=88).grid(
-            row=0, column=0, padx=(0, 6)
-        )
-        if can_delete:
-            secondary_button(actions, "Select all", self.select_all, width=73).grid(
-                row=0, column=1, padx=(0, 6)
+        if self.session.allowed(table, True) and table != "logs":
+            button(
+                toolbar, ACTIONS.get(table, "New Receptionist"), self.add, "plus", height=40, width=171
+            ).grid(row=0, column=4, padx=(8, 0))
+        self.gridview = Grid(self, COLUMNS[table], self.view)
+        self.gridview.grid(row=1, column=0, padx=12, sticky="nsew")
+        self.tree = self.gridview.tree
+        self.tree.bind("<<TreeviewSelect>>", self.count)
+        self.tree.bind("<Control-a>", self.select_all)
+        bar = frame(self)
+        bar.grid(row=2, column=0, padx=17, pady=(5, 6), sticky="ew")
+        bar.grid_columnconfigure(0, weight=1)
+        self.counter = label(bar, "", 12, fg=MUTED)
+        self.counter.grid(row=0, column=0, sticky="w")
+        for j, (caption, action) in enumerate(
+            [("Select all", self.select_all), ("Clear selection", self.clear_selection)], 1
+        ):
+            button(bar, caption, action, kind="quiet", size=12, height=30).grid(row=0, column=j, padx=(8, 0))
+        row = frame(self)
+        row.grid(row=3, column=0, padx=17, pady=(2, 18), sticky="ew")
+        row.grid_columnconfigure(6, weight=1)
+        button(row, "View Details", self.view, "eye", "soft", width=132).grid(row=0, column=0)
+        if self.session.allowed(table, True) and table != "logs":
+            button(
+                row,
+                "Edit / Reschedule" if table == "appointments" else "Edit",
+                self.edit,
+                "pencil",
+                "blue",
+                width=164 if table == "appointments" else 94,
+            ).grid(row=0, column=1, padx=(8, 0))
+        if table == "appointments":
+            button(
+                row, "Complete", lambda: self.transition("Completed"), "circle-check", "outline", width=117
+            ).grid(row=0, column=2, padx=(8, 0))
+            button(row, "Cancel", lambda: self.transition("Cancelled"), "x", "outline", width=95).grid(
+                row=0, column=3, padx=(8, 0)
             )
-            secondary_button(actions, "Clear selection", self.clear_selection, width=105).grid(
-                row=0, column=2, padx=(0, 6)
-            )
-            button(actions, "Delete selected", on_delete, color=RED, hover="#B91C1C", width=105).grid(
-                row=0, column=3
-            )
-
-    def _apply_filter(self, _choice):
-        self.refresh(notify=True)
+        if self.session.admin and table not in ("logs", "staff"):
+            button(row, "Delete", self.delete, "trash-2", "danger", width=106).grid(row=0, column=7)
+        self.refresh()
 
     def show_all(self):
         self.search.delete(0, "end")
-        self.gender.set("All genders")
-        self.status.set("All statuses")
+        for widget in self.filters:
+            widget.set(widget.cget("values")[0])
         self.refresh()
 
-    def refresh(self, *, notify=False, preserve_selection=False):
-        term = self.search.get().strip()
-        gender, status = self.gender.get(), self.status.get()
-        gender = gender if gender in GENDERS else None
-        status = status if status in STATUSES else None
-        success, records = self.app.perform(self.app.patients.search, term, gender=gender, status=status)
-        if not success:
-            return
-        previous = set(self.tree.selection()) if preserve_selection else set()
-        self.table.fill(records, id_key="patient_id")
-        remaining = [item for item in self.tree.get_children() if item in previous]
-        if remaining:
-            self.tree.selection_set(*remaining)
-        label = "patient" if len(records) == 1 else "patients"
-        self.count.configure(text=f"{len(records):,} {label}")
-        self._show_selection()
-        if not records and (term or gender or status) and notify:
-            messagebox.showinfo("No matching patients", "No patient records matched the search or filters.",
-                                parent=self.app)
+    def refresh(self):
+        self.data = self.session.rows(self.table)
+        if self.table == "staff":
+            for row in self.data:
+                row["role"] = ROLE_LABELS[row["role"]]
+        self.filter()
 
-    def select_all(self):
-        self.tree.selection_set(*self.tree.get_children())
+    def filter(self, *_):
+        def include(r):
+            if self.table == "patients" and self.gender.get() not in ("All genders", r["gender"]):
+                return False
+            if self.table in FILTERS:
+                f = self.status.get()
+                if f == "Needs review" and r["review"] == "Complete":
+                    return False
+                if f == "Today" and r["date"] != str(date.today()):
+                    return False
+                if f not in ("All statuses", "Needs review", "Today", r.get("status", r.get("availability"))):
+                    return False
+            return matches(r, self.search.get())
+
+        self.gridview.fill(
+            [r for r in self.data if include(r)],
+            "No matching records" if self.data or self.search.get() else "No records yet",
+        )
+        self.count()
+
+    def count(self, *_):
+        self.counter.configure(
+            text=f"{len(self.gridview.data)} records   ·   {len(self.tree.selection())} selected"
+        )
+
+    def select_all(self, *_):
+        self.tree.selection_set(self.tree.get_children())
+        return "break"
 
     def clear_selection(self):
-        self.tree.selection_remove(*self.tree.selection())
+        self.tree.selection_remove(self.tree.selection())
 
-    def _show_selection(self, _event=None):
-        selected = len(self.tree.selection())
-        if not self.tree.get_children():
-            label = "No patient records to display."
-        elif selected:
-            label = f"{selected} selected"
+    def add(self):
+        if self.table == "patients":
+            self.app.navigate("register")
+        elif self.table == "staff":
+            from users import staff_dialog
+
+            return staff_dialog(self, self.app)
         else:
-            label = "Select a row to edit its details."
-        self.feedback.configure(text=label)
+            return edit_dialog(self, self.app, self.table)
+
+    def view(self):
+        from patient_page import details, record_view
+
+        row = self.gridview.one()
+        if self.table == "patients":
+            return details(self, self.app, row["id"])
+        return record_view(self, self.app, self.table, row)
+
+    def edit(self):
+        row = self.gridview.one()
+        if self.table == "staff":
+            from users import staff_dialog
+
+            return staff_dialog(self, self.app, row)
+        return edit_dialog(self, self.app, self.table, row)
+
+    def transition(self, status):
+        row = self.gridview.one()
+        if row["status"] not in ("Scheduled", "Confirmed"):
+            raise Invalid("Select a scheduled or confirmed appointment.")
+        if confirm(
+            self,
+            "Update appointment",
+            f"Mark {row['id']} for {row['patient']} as {status.lower()}?",
+            "Confirm",
+        ):
+            self.session.save_appointment(dict(row, status=status), row)
+            self.refresh()
+            self.app.notify("Appointment updated")
+
+    def delete(self):
+        rows = self.gridview.selected()
+        if not rows:
+            raise Invalid("Select at least one record to delete.")
+        desc = (
+            f"{len(rows)} selected records"
+            if len(rows) > 1
+            else f"{rows[0].get('name', '')} ({rows[0]['id']})"
+        )
+        if confirm(
+            self,
+            "Delete records?",
+            f"Permanently delete {desc}? This action cannot be undone.",
+            "Delete",
+            True,
+        ):
+            self.session.delete(self.table, rows)
+            self.refresh()
+            self.app.notify(f"Deleted {len(rows)} record(s)")

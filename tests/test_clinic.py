@@ -1,22 +1,28 @@
-from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
-from pathlib import Path
 import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from datetime import date, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import auth
-from database import Database, SessionExpired
-
 from clinic import matches
-from patients import DuplicateReview
+from database import Database, SessionExpired
 from operations import PatientService
+from patients import DuplicateReview
 from validation import Invalid, age, cents, phone
 
 PASS = "local testing only"
-PERSON = dict(name="Almaz Bekele", dob="2000-02-29", gender="Female", address="Addis Ababa",
-              status="Active", blood="Unknown", phone="0912 345 678")
+PERSON = dict(
+    name="Almaz Bekele",
+    dob="2000-02-29",
+    gender="Female",
+    address="Addis Ababa",
+    status="Active",
+    blood="Unknown",
+    phone="0912 345 678",
+)
 DOC = dict(name="Dawit Ali", phone="0711223344", availability="Available", specialty="Pediatrics")
 TOMORROW = str(date.today() + timedelta(days=1))
 
@@ -24,8 +30,11 @@ TOMORROW = str(date.today() + timedelta(days=1))
 class ValidationTests(unittest.TestCase):
     def test_local_and_international(self):
         for prefix in ("7", "9"):
-            for number in ("0" + prefix + "12345678", "+251 " + prefix + "12 345 678",
-                           "(0" + prefix + "12) 345-678"):
+            for number in (
+                "0" + prefix + "12345678",
+                "+251 " + prefix + "12 345 678",
+                "(0" + prefix + "12) 345-678",
+            ):
                 self.assertEqual(phone(number), "+251" + prefix + "12345678")
 
     def test_invalid_phones(self):
@@ -195,12 +204,15 @@ class PatientTests(Base):
                 return self.register()
             except DuplicateReview:
                 return "warned"
+
         with ThreadPoolExecutor(2) as pool:
             self.assertCountEqual(pool.map(book, range(2)), ["KRG-000001", "warned"])
 
     def test_parallel_unique_ids(self):
         with ThreadPoolExecutor(6) as pool:
-            codes = list(pool.map(lambda i:self.register(phone=f"091234567{i}", dob=f"200{i}-01-01"), range(6)))
+            codes = list(
+                pool.map(lambda i: self.register(phone=f"091234567{i}", dob=f"200{i}-01-01"), range(6))
+            )
         self.assertEqual(len(set(codes)), 6)
 
 
@@ -210,18 +222,30 @@ class MigrationTests(Base):
         with self.db.transaction() as source:
             user = source.execute("SELECT * FROM users").fetchone()
         db = sqlite3.connect(path)
-        db.executescript((Path(__file__).parent / "original.sql").read_text().replace("phone TEXT NOT NULL", "phone TEXT NOT NULL "+unique))
+        db.executescript(
+            (Path(__file__).parent / "original.sql")
+            .read_text()
+            .replace("phone TEXT NOT NULL", "phone TEXT NOT NULL " + unique)
+        )
         db.execute("INSERT INTO users VALUES(?,?,?,?,?,?,?,?,?)", tuple(user)[:9])
         for code, name, years, number in records:
-            db.execute("INSERT INTO patients VALUES(?,?,?,'Female',?,'Bole','A+','Active','2020-01-10',1)",
-                       (code,name,years,number))
+            db.execute(
+                "INSERT INTO patients VALUES(?,?,?,'Female',?,'Bole','A+','Active','2020-01-10',1)",
+                (code, name, years, number),
+            )
         db.commit()
         db.close()
         return path
 
     def test_preserve_legacy(self):
-        path = self.legacy([("P100","Almaz Bekele",40,"0912345678"),
-                            ("KRG-000085","B",22,"+251912345678"),("P3","C",18,"bad")],"UNIQUE")
+        path = self.legacy(
+            [
+                ("P100", "Almaz Bekele", 40, "0912345678"),
+                ("KRG-000085", "B", 22, "+251912345678"),
+                ("P3", "C", 18, "bad"),
+            ],
+            "UNIQUE",
+        )
         with sqlite3.connect(path) as con:
             before = list(con.iterdump())
         con.close()
@@ -236,26 +260,31 @@ class MigrationTests(Base):
         self.assertEqual(records[2]["legacy_age"], "40")
         self.assertEqual(records[2]["registrar"], "Admin One")
         self.assertEqual(records[2]["registered"], "2020-01-10")
-        self.assertEqual(PatientService(self.s.database,self.s.auth).dashboard()[0]["age_unknown"], 3)
+        self.assertEqual(PatientService(self.s.database, self.s.auth).dashboard()[0]["age_unknown"], 3)
         self.assertEqual(self.warn(PERSON).level, 3)
         self.assertEqual(self.other(), "KRG-000086")
-        self.s.save_patient(dict(PERSON,name="New Name",phone="0977777777"), records[0])
-        self.assertEqual(self.s.find("patients","P3")["review"],"Complete")
+        self.s.save_patient(dict(PERSON, name="New Name", phone="0977777777"), records[0])
+        self.assertEqual(self.s.find("patients", "P3")["review"], "Complete")
 
     def test_duplicate_id(self):
         self.s.save_patient(PERSON, explicit="Old")
-        self.assertRaisesRegex(Invalid,"this ID already exists",self.s.save_patient,PERSON,explicit="old")
+        self.assertRaisesRegex(Invalid, "this ID already exists", self.s.save_patient, PERSON, explicit="old")
 
     def test_same_number(self):
-        path = self.legacy([("Old","A",12,"0912345678"),("Old2","B",2,"0912345678")])
-        self.assertEqual(len(auth.authenticate(Database(path),"admin",PASS).rows("patients")), 2)
+        path = self.legacy([("Old", "A", 12, "0912345678"), ("Old2", "B", 2, "0912345678")])
+        self.assertEqual(len(auth.authenticate(Database(path), "admin", PASS).rows("patients")), 2)
 
 
 class SchedulingTests(Base):
     def setUp(self):
         super().setUp()
-        self.booking = dict(date=TOMORROW, time="09:00", status="Scheduled",
-                            doctor_id=self.s.save_doctor(DOC), patient_id=self.register())
+        self.booking = dict(
+            date=TOMORROW,
+            time="09:00",
+            status="Scheduled",
+            doctor_id=self.s.save_doctor(DOC),
+            patient_id=self.register(),
+        )
         self.second = self.s.save_doctor(dict(DOC, name="New Doctor"))
 
     def book(self, **kw):
@@ -269,8 +298,14 @@ class SchedulingTests(Base):
         self.book(time="09:30")
 
     def test_past_invalid_missing(self):
-        for kwargs in (dict(time="9:45"), dict(date="2011-01-01"), dict(doctor_id="unknown"),
-                       dict(patient_id=""), dict(time="24:00"), dict(status="Completed")):
+        for kwargs in (
+            dict(time="9:45"),
+            dict(date="2011-01-01"),
+            dict(doctor_id="unknown"),
+            dict(patient_id=""),
+            dict(time="24:00"),
+            dict(status="Completed"),
+        ):
             self.assertRaises(Invalid, self.book, **kwargs)
 
     def test_unavailable(self):
@@ -292,6 +327,7 @@ class SchedulingTests(Base):
                 return self.book()
             except Invalid:
                 return "blocked"
+
         with ThreadPoolExecutor(2) as pool:
             self.assertCountEqual(pool.map(attempt, range(2)), ["APT-000001", "blocked"])
 
@@ -306,7 +342,9 @@ class SchedulingTests(Base):
         patient = self.booking["patient_id"]
         self.s.save_medical(dict(self.booking, visit=str(date.today()), diagnosis="Test", treatment="Review"))
         self.assertEqual(len(self.s.rows("medical", patient)), 1)
-        data = dict(patient_id=patient, service="Consultation", total="25.40", paid="1.99", billed=str(date.today()))
+        data = dict(
+            patient_id=patient, service="Consultation", total="25.40", paid="1.99", billed=str(date.today())
+        )
         self.s.save_bill(data)
         self.assertRaises(Invalid, self.s.save_bill, dict(data, paid="500"))
         self.assertEqual(self.s.rows("bills", patient)[0]["balance"], "23.41")
@@ -316,6 +354,40 @@ class SchedulingTests(Base):
 
     def test_csv(self):
         from reporting import ReportService
+
         path = self.dir / "report.csv"
         ReportService(PatientService(self.db, self.s.auth)).export(path)
         self.assertIn("Date of birth", path.read_text(encoding="utf-8-sig"))
+
+
+class UpgradeAndRecoveryTests(Base):
+    def test_fixed_line_normalization(self):
+        self.assertEqual(phone("011 234 5678"), "+251112345678")
+
+    def test_unsupported_schema_is_unchanged(self):
+        source = self.dir / "unknown.db"
+        con = sqlite3.connect(source)
+        con.execute("CREATE TABLE unrelated (value TEXT)")
+        con.commit()
+        con.close()
+        before = source.read_bytes()
+        with self.assertRaises(Invalid):
+            Database(source)
+        self.assertEqual(before, source.read_bytes())
+
+    def test_atomic_account_reset_and_revocation(self):
+        r = self.receptionist()
+        with self.assertRaises(Invalid):
+            self.s.auth.edit_account(r.actor, "New Name", "admin", "new passphrase", "new passphrase")
+        self.assertEqual(r.auth.current_user().full_name, "Staff Member")
+        self.s.auth.reset_password(r.actor, "new passphrase", "new passphrase")
+        self.assertRaises(SessionExpired, r.rows, "patients")
+        self.assertEqual(auth.authenticate(self.db, "staff", "new passphrase").actor, r.actor)
+
+    def test_manual_id_rejected_after_delete(self):
+        self.s.save_patient(PERSON, explicit="KRG-000080")
+        self.s.delete("patients", self.s.rows("patients"))
+        self.assertRaisesRegex(
+            Invalid, "this ID already exists", self.s.save_patient, {}, explicit="krg-000080"
+        )
+        self.assertEqual(self.register(), "KRG-000081")

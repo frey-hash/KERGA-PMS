@@ -3,13 +3,13 @@
 import hashlib
 import hmac
 import secrets
-import time
-from database import log
 import sqlite3
+import time
 from dataclasses import dataclass
 from datetime import date
 
 from config import ADMIN, PASSWORD_ITERATIONS, RECEPTIONIST, STATUSES
+from database import log
 from validation import ValidationError, normalize_username, required, validate_account, validate_password
 
 PUBLIC_FIELDS = "user_id, full_name, username, role, account_status, created_at"
@@ -92,8 +92,10 @@ class AuthService:
                 return User(**{field: current[field] for field in User.__dataclass_fields__})
             failures = current["failures"] + 1
             retry = int(time.time()) + 60 if failures >= 5 else 0
-            db.execute("UPDATE users SET failures=?, retry_after=? WHERE user_id=?",
-                       (0 if retry else failures, retry, row["user_id"]))
+            db.execute(
+                "UPDATE users SET failures=?, retry_after=? WHERE user_id=?",
+                (0 if retry else failures, retry, row["user_id"]),
+            )
             log(db, row["user_id"], "Sign-in failed")
         raise AuthenticationError("Check your credentials or contact an administrator.")
 
@@ -155,14 +157,22 @@ class AuthService:
             return [User(**dict(row)) for row in rows]
 
     def update_user(self, user_id, full_name, username):
+        self.edit_account(user_id, full_name, username, "", "")
+
+    def edit_account(self, user_id, full_name, username, password, confirmation):
         with self.database.transaction(write=True) as connection:
             self.require_user(connection, admin_only=True)
             self._get_account(connection, user_id)
             full_name, username = validate_account(full_name, username)
+            if password or confirmation:
+                validate_password(password, confirmation)
+                self._reset(connection, user_id, password)
             log(connection, self._user_id, "Staff details updated", user_id)
             try:
-                connection.execute("UPDATE users SET full_name = ?, username = ? WHERE user_id = ?",
-                                   (full_name, username, user_id))
+                connection.execute(
+                    "UPDATE users SET full_name = ?, username = ? WHERE user_id = ?",
+                    (full_name, username, user_id),
+                )
             except sqlite3.IntegrityError as error:
                 if error.sqlite_errorname == "SQLITE_CONSTRAINT_UNIQUE":
                     raise ValidationError("That username is already in use.") from error
@@ -173,14 +183,17 @@ class AuthService:
             self.require_user(connection, admin_only=True)
             self._get_account(connection, user_id)
             validate_password(password, confirmation)
-            connection.execute(
-                """UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?,
-                   auth_version=auth_version+1, failures=0, retry_after=0
-                   WHERE user_id = ?""",
-                (*password_record(password), user_id),
-            )
+            self._reset(connection, user_id, password)
 
-            log(connection, self._user_id, "Password reset", user_id)
+    def _reset(self, connection, user_id, password):
+        connection.execute(
+            """UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?,
+               auth_version=auth_version+1, failures=0, retry_after=0
+               WHERE user_id = ?""",
+            (*password_record(password), user_id),
+        )
+
+        log(connection, self._user_id, "Password reset", user_id)
 
     def set_account_status(self, user_id, status):
         with self.database.transaction(write=True) as connection:
@@ -194,7 +207,10 @@ class AuthService:
                 ).fetchone()[0]
                 if active_admins == 1:
                     raise ValidationError("The last active administrator cannot be deactivated.")
-            connection.execute("UPDATE users SET auth_version=auth_version+1, account_status = ? WHERE user_id = ?", (status, user_id))
+            connection.execute(
+                "UPDATE users SET auth_version=auth_version+1, account_status = ? WHERE user_id = ?",
+                (status, user_id),
+            )
 
             log(connection, self._user_id, "Account " + status.lower(), user_id)
 
@@ -215,6 +231,7 @@ def setup(database, *args):
 
 def authenticate(database, username, password):
     from clinic import Clinic
+
     auth = AuthService(database)
     auth.login(username, password)
     return Clinic(database, auth)

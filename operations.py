@@ -1,8 +1,8 @@
 """Patient registration, search, updates, deletion and statistical queries."""
 
-from clinic import Clinic
 from datetime import date
 
+from clinic import Clinic
 from config import GENDERS, STATUSES
 from validation import ValidationError, compact_phone, normalize_patient_id
 
@@ -34,8 +34,12 @@ class PatientService:
         return Clinic(self.database, self.auth)
 
     def register(self, fields, **approval):
-        data = dict(fields, name=fields.get("full_name"), blood=fields.get("blood_group") or "Unknown",
-                    status=fields.get("status","Active"))
+        data = dict(
+            fields,
+            name=fields.get("full_name"),
+            blood=fields.get("blood_group") or "Unknown",
+            status=fields.get("status", "Active"),
+        )
         explicit = normalize_patient_id(fields["patient_id"]) if "patient_id" in fields else None
         return self.clinic().save_patient(data, explicit=explicit, **approval)
 
@@ -80,8 +84,12 @@ class PatientService:
     def update(self, patient_id, fields, **approval):
         clinic = self.clinic()
         original = clinic.find("patients", normalize_patient_id(patient_id))
-        data = dict(fields, name=fields.get("full_name"), blood=fields.get("blood_group") or "Unknown",
-                    status=fields.get("status","Active"))
+        data = dict(
+            fields,
+            name=fields.get("full_name"),
+            blood=fields.get("blood_group") or "Unknown",
+            status=fields.get("status", "Active"),
+        )
         return clinic.save_patient(data, original, **approval)
 
     def delete(self, patient_ids):
@@ -90,11 +98,15 @@ class PatientService:
             selected = list(dict.fromkeys(normalize_patient_id(value) for value in patient_ids))
             if not selected:
                 raise ValidationError("Select at least one patient to delete.")
-            result = connection.executemany("DELETE FROM patients WHERE id = ?",
-                                            [(value,) for value in selected])
+            result = connection.executemany(
+                "DELETE FROM patients WHERE id = ?", [(value,) for value in selected]
+            )
             if result.rowcount != len(selected):
-                raise ValidationError("The selection includes a record that no longer exists. Refresh and try again.")
+                raise ValidationError(
+                    "The selection includes a record that no longer exists. Refresh and try again."
+                )
             from database import log
+
             for code in selected:
                 log(connection, self.auth.require_user(connection).user_id, "Deleted patient", code)
             return result.rowcount

@@ -6,14 +6,14 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import date
-from patients import DuplicateReview
-from unittest.mock import patch
 from pathlib import Path
+from unittest.mock import patch
 
 from auth import AccessDenied, AuthenticationError, AuthService
-from config import ADMIN, PASSWORD_ITERATIONS, RECEPTIONIST
+from config import ADMIN, RECEPTIONIST
 from database import Database
 from operations import PatientService
+from patients import DuplicateReview
 from reporting import ReportService
 from validation import ValidationError
 
@@ -45,15 +45,22 @@ class KergaTests(unittest.TestCase):
 
     def patient(self, patient_id="CP-001", **changes):
         fields = {
-            "patient_id": patient_id, "full_name": "Selam Daba", "dob": str(date(date.today().year-30, 1, 1)), "gender": "Female",
-            "phone": "0912345678", "address": "Addis Ababa", "status": "Active",
+            "patient_id": patient_id,
+            "full_name": "Selam Daba",
+            "dob": str(date(date.today().year - 30, 1, 1)),
+            "gender": "Female",
+            "phone": "0912345678",
+            "address": "Addis Ababa",
+            "status": "Active",
         }
         if "age" in changes:
             years = int(changes.pop("age"))
-            fields["dob"] = str(date(date.today().year-years,1,1))
+            fields["dob"] = str(date(date.today().year - years, 1, 1))
         if patient_id in ("CP-002", "CP-003", "OLDER"):
-            fields.update(full_name="Other Person" if patient_id=="CP-002" else "Third Person",
-                          phone="0912345679" if patient_id=="CP-002" else "0912345670")
+            fields.update(
+                full_name="Other Person" if patient_id == "CP-002" else "Third Person",
+                phone="0912345679" if patient_id == "CP-002" else "0912345670",
+            )
         fields.update(changes)
         return fields
 
@@ -132,7 +139,9 @@ class KergaTests(unittest.TestCase):
         self.assertEqual(self.auth.login(staff.username, self.staff_password).role, RECEPTIONIST)
         actions = (
             lambda: self.auth.list_users(),
-            lambda: self.auth.create_receptionist("New Person", "new", self.staff_password, self.staff_password),
+            lambda: self.auth.create_receptionist(
+                "New Person", "new", self.staff_password, self.staff_password
+            ),
             lambda: self.auth.update_user(admin.user_id, "New Name", "owner"),
             lambda: self.auth.reset_password(staff.user_id, self.staff_password, self.staff_password),
             lambda: self.auth.set_account_status(staff.user_id, "Inactive"),
@@ -166,11 +175,15 @@ class KergaTests(unittest.TestCase):
         admin = self.setup_admin()
         patient_id = self.patients.register(self.patient(" cp-001 ", full_name="  Selam Daba  ", age="0"))
         result = self.patients.get(patient_id)
-        self.assertEqual((result["patient_id"], result["full_name"], result["age"]), ("CP-001", "Selam Daba", 0))
+        self.assertEqual(
+            (result["patient_id"], result["full_name"], result["age"]), ("CP-001", "Selam Daba", 0)
+        )
         self.assertEqual(result["blood_group"], "Unknown")
         self.assertEqual(result["registered_date"], date.today().isoformat())
         with self.database.transaction() as connection:
-            self.assertEqual(connection.execute("SELECT registered_by FROM patients").fetchone()[0], admin.user_id)
+            self.assertEqual(
+                connection.execute("SELECT registered_by FROM patients").fetchone()[0], admin.user_id
+            )
 
     def test_blank_required_patient_fields_are_rejected(self):
         self.setup_admin()
@@ -214,7 +227,9 @@ class KergaTests(unittest.TestCase):
     def test_search_id_name_phone_gender_and_status(self):
         self.setup_admin()
         self.patients.register(self.patient(full_name="Éden Daba", phone="+251912345678"))
-        data = self.patient("CP-002", full_name="Other Daba", gender="Male", status="Inactive", phone="0912345678")
+        data = self.patient(
+            "CP-002", full_name="Other Daba", gender="Male", status="Inactive", phone="0912345678"
+        )
         with self.assertRaises(DuplicateReview) as warning:
             self.patients.register(data)
         self.patients.register(data, confirmed=warning.exception.ticket)
@@ -236,14 +251,17 @@ class KergaTests(unittest.TestCase):
         admin = self.setup_admin()
         self.patients.register(self.patient())
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered = ? WHERE id = ?",
-                               ("2024-01-04", "CP-001"))
+            connection.execute("UPDATE patients SET registered = ? WHERE id = ?", ("2024-01-04", "CP-001"))
         self.patients.update("cp-001", self.patient("OTHER", age=35, status="Inactive"))
         updated = self.patients.get("CP-001")
-        self.assertEqual((updated["patient_id"], updated["registered_date"], updated["age"], updated["status"]),
-                         ("CP-001", "2024-01-04", 35, "Inactive"))
+        self.assertEqual(
+            (updated["patient_id"], updated["registered_date"], updated["age"], updated["status"]),
+            ("CP-001", "2024-01-04", 35, "Inactive"),
+        )
         with self.database.transaction() as connection:
-            self.assertEqual(connection.execute("SELECT registered_by FROM patients").fetchone()[0], admin.user_id)
+            self.assertEqual(
+                connection.execute("SELECT registered_by FROM patients").fetchone()[0], admin.user_id
+            )
 
     def test_single_deletion(self):
         self.setup_admin()
@@ -299,13 +317,14 @@ class KergaTests(unittest.TestCase):
         self.patients.register(self.patient("CP-002", gender="Male", status="Inactive"))
         self.patients.register(self.patient("CP-003", gender="Other"))
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered = ? WHERE id = ?",
-                               ("2000-01-10", "CP-002"))
+            connection.execute("UPDATE patients SET registered = ? WHERE id = ?", ("2000-01-10", "CP-002"))
         stats, recent = self.patients.dashboard()
-        self.assertEqual({key: stats[key] for key in ("total", "male", "female", "other", "today", "active", "inactive")},
-                         {"total": 3, "male": 1, "female": 1, "other": 1, "today": 2, "active": 2, "inactive": 1})
+        self.assertEqual(
+            {key: stats[key] for key in ("total", "male", "female", "other", "today", "active", "inactive")},
+            {"total": 3, "male": 1, "female": 1, "other": 1, "today": 2, "active": 2, "inactive": 1},
+        )
         self.assertEqual([row["patient_id"] for row in recent], ["CP-003", "CP-001", "CP-002"])
-        self.patients.update("CP-003", self.patient("CP-003",gender="Female"))
+        self.patients.update("CP-003", self.patient("CP-003", gender="Female"))
         self.patients.delete(["CP-001"])
         self.assertEqual(self.patients.dashboard()[0]["female"], 1)
 
@@ -314,8 +333,7 @@ class KergaTests(unittest.TestCase):
         self.patients.register(self.patient("CSV-ID", address='=Example, "quoted"', age=12))
         self.patients.register(self.patient("OLDER", age=65))
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered = ? WHERE id = ?",
-                               ("2024-01-05", "CSV-ID"))
+            connection.execute("UPDATE patients SET registered = ? WHERE id = ?", ("2024-01-05", "CSV-ID"))
         summary, daily = self.reports.statistics("2024-01-05", "2024-01-05")
         self.assertEqual(summary["total"], 1)
         self.assertEqual(summary["age_0_12"], 1)
@@ -327,6 +345,6 @@ class KergaTests(unittest.TestCase):
         self.assertEqual(self.reports.export(target, "2024-01-05", "2024-01-05"), 1)
         with target.open(encoding="utf-8-sig", newline="") as handle:
             output = list(csv.DictReader(handle))
-        self.assertEqual(output[0]["Address"], "'=Example, \"quoted\"")
+        self.assertEqual(output[0]["Address"], '\'=Example, "quoted"')
         self.assertEqual(output[0]["Patient ID"], "CSV-ID")
         self.assertEqual(len(output), 1)

@@ -4,7 +4,7 @@ pushd "%~dp0"
 if errorlevel 1 exit /b 1
 
 if exist ".venv\Scripts\python.exe" goto dependencies
-echo Creating the CarePoint Python environment...
+echo Creating the KERGA Python environment...
 where py >nul 2>&1
 if errorlevel 1 goto use_python
 py -3 -m venv .venv
@@ -16,10 +16,17 @@ python -m venv .venv
 if errorlevel 1 goto setup_error
 
 :dependencies
-".venv\Scripts\python.exe" -c "import customtkinter" >nul 2>&1
+".venv\Scripts\python.exe" -c "import tkinter, customtkinter, PIL, matplotlib; assert customtkinter.__version__ == '6.0.0'" >nul 2>&1
 if not errorlevel 1 goto launch
-echo Installing CarePoint dependencies. This takes internet access on the first run.
+if exist "wheels\*.whl" goto offline
+echo Installing KERGA dependencies. This takes internet access on the first run.
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
+if errorlevel 1 goto setup_error
+
+goto launch
+
+:offline
+".venv\Scripts\python.exe" -m pip install --no-index --find-links=wheels -r requirements.txt
 if errorlevel 1 goto setup_error
 
 :launch
@@ -36,7 +43,7 @@ goto finish_error
 
 :launch_error
 echo.
-echo CarePoint could not start. The message above gives the error.
+echo KERGA could not start. The message above gives the error.
 
 :finish_error
 pause

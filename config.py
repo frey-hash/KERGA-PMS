@@ -18,20 +18,16 @@ PASSWORD_ITERATIONS = 600_000
 MIN_PASSWORD_LENGTH = 12
 
 
-
 TITLE = "KERGA — Patient Management System"
 SLOGAN = "Rooted in culture. Built for care."
 ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
-DATABASE = DATABASE_PATH
 BLOOD = ("Unknown",) + BLOOD_GROUPS[:-1]
 PATIENT_STATUS = STATUSES
 AVAILABILITY = ("Available", "Unavailable", "Inactive")
 APPOINTMENT_STATUS = ("Scheduled", "Confirmed", "Completed", "Cancelled", "No-show")
 ACTIVE = APPOINTMENT_STATUS[:2]
-ROLES = ("Administrator", "Receptionist")
-RECEPTION = RECEPTIONIST
-PREFIX = dict(patients="KRG", doctors="DOC", appointments="APT", medical="MED", bills="BIL", staff="USR")
+PREFIX = dict(patients="KRG", doctors="DOC", appointments="APT", medical="MED", bills="BIL")
 NAV = {
     "dashboard": ("Dashboard", "layout-dashboard"),
     "register": ("Register Patient", "user-round-plus"),
@@ -45,5 +41,14 @@ NAV = {
     "logs": ("Activity Logs", "history"),
     "settings": ("Settings", "settings"),
 }
-RECEPTION_PAGES = {"dashboard", "register", "patients", "appointments", "doctors", "bills", "reports", "settings"}
+RECEPTION_PAGES = {
+    "dashboard",
+    "register",
+    "patients",
+    "appointments",
+    "doctors",
+    "bills",
+    "reports",
+    "settings",
+}
 RECEPTION_WRITE = {"patients", "appointments", "bills"}

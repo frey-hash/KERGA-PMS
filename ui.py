@@ -1,137 +1,397 @@
-"""Shared styling and widgets for the CustomTkinter presentation layer."""
+"""Shared KERGA widgets. All page layouts use grid."""
 
+import calendar
 import sys
+from datetime import date
+from functools import lru_cache
 from tkinter import ttk
 
-import customtkinter as ctk
+import customtkinter as c
+from PIL import Image
 
-from config import APP_NAME, BACKGROUND, BORDER, GRAY, NAVY, TEAL, TEAL_DARK, TEXT, WHITE
+from config import ASSETS
+from validation import Invalid, iso
 
-FONT_FAMILY = "Segoe UI" if sys.platform == "win32" else "Arial"
+NAVY = "#0B3D5C"
+TEAL = "#0D9488"
+GREEN = "#22C55E"
+MINT = "#E6F4F1"
+BG = ("#F2F7F8", "#0B1D29")
+CARD = ("#FFFFFF", "#122D3D")
+SOFT = (MINT, "#183F46")
+INK = (NAVY, "#E9F6FA")
+TEXT = ("#223F52", "#E0EAF0")
+MUTED = ("#61788B", "#A7BFCB")
+LINE = ("#D7E4E8", "#315061")
+ACCENT = ("#087E75", "#67DECB")
+RED = ("#B73549", "#FF8994")
+BLUE = "#2868B6"
+FACE = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 
 
-def font(size=13, weight="normal"):
-    return ctk.CTkFont(family=FONT_FAMILY, size=size, weight=weight)
+def loaded_image(path):
+    with Image.open(path) as image:
+        return image.convert("RGBA")
 
 
-def text(parent, value, *, size=13, color=TEXT, weight="normal", **options):
-    options.setdefault("height", size + 7)
-    return ctk.CTkLabel(parent, text=value, font=font(size, weight), text_color=color, **options)
+def dark():
+    return c.get_appearance_mode() == "Dark"
 
 
-def card(parent, **options):
-    return ctk.CTkFrame(parent, fg_color=WHITE, border_color=BORDER, border_width=1,
-                        corner_radius=12, **options)
+def color(pair):
+    return pair[int(dark())] if isinstance(pair, tuple) else pair
 
 
-def button(parent, label, command, *, color=TEAL, hover=None, width=90, height=34, **options):
-    return ctk.CTkButton(
-        parent, text=label, command=command, width=width, height=height,
-        fg_color=color, hover_color=hover or (TEAL_DARK if color == TEAL else NAVY),
-        font=font(12, "bold"), corner_radius=7, **options,
+def font(size=13, bold=False):
+    return c.CTkFont(family=FACE, size=size, weight="bold" if bold else "normal")
+
+
+@lru_cache(maxsize=240)
+def art(name, w, h):
+    return c.CTkImage(loaded_image(ASSETS / f"{name}.png"), size=(w, h))
+
+
+@lru_cache(maxsize=300)
+def icon(name, shade="adaptive", size=18):
+    first, second = {
+        "adaptive": ("ink", "nav" if (ASSETS / f"icons/{name}-nav.png").exists() else "white"),
+        "accent": ("mint", "pale"),
+    }.get(shade, (shade, shade))
+    return c.CTkImage(
+        loaded_image(ASSETS / f"icons/{name}-{first}.png"),
+        loaded_image(ASSETS / f"icons/{name}-{second}.png"),
+        size=(size, size),
     )
 
 
-def secondary_button(parent, label, command, **options):
-    return button(parent, label, command, color="#F0F5F9", hover="#E0EAF2",
-                  text_color=NAVY, **options)
+def frame(parent, bg="transparent", radius=0, border=0, **kw):
+    return c.CTkFrame(parent, fg_color=bg, corner_radius=radius, border_width=border, border_color=LINE, **kw)
 
 
-def entry(parent, **options):
-    return ctk.CTkEntry(parent, height=34, fg_color=WHITE, border_color=BORDER,
-                        text_color=TEXT, placeholder_text_color=GRAY, border_width=1,
-                        corner_radius=7, font=font(), **options)
-
-
-def combo(parent, values, **options):
-    return ctk.CTkComboBox(
-        parent, values=list(values), height=34, fg_color=WHITE, border_color=BORDER,
-        button_color="#E6EFF4", button_hover_color="#DAE7EF", text_color=TEXT,
-        dropdown_fg_color=WHITE, dropdown_hover_color="#E6EFF4", dropdown_text_color=TEXT,
-        border_width=1, corner_radius=7, font=font(), dropdown_font=font(), state="readonly", **options,
+def label(parent, text="", size=13, bold=False, fg=TEXT, **kw):
+    return c.CTkLabel(
+        parent,
+        text=text,
+        font=font(size, bold),
+        text_color=fg,
+        anchor=kw.pop("anchor", "w"),
+        height=kw.pop("height", 22),
+        **kw,
     )
 
 
-def configure_tables(root):
+def button(parent, text, command, ico=None, kind="primary", **kw):
+    base, hover, fg, tint = {
+        "primary": ("#087F76", "#066D68", "white", "white"),
+        "soft": (SOFT, ("#CDEDE7", "#255861"), ACCENT, "accent"),
+        "quiet": ("transparent", SOFT, MUTED, "adaptive"),
+        "outline": (CARD, SOFT, INK, "adaptive"),
+        "blue": (BLUE, "#225596", "white", "white"),
+        "danger": (("#FDECEE", "#462834"), ("#FAD6DC", "#61283A"), RED, "red"),
+        "delete": ("#BD364A", "#9F2739", "white", "white"),
+        "nav": ("transparent", "#154E6D", "#D9EAF0", "nav"),
+        "selected": ("#0D887F", "#0D9488", "white", "white"),
+    }[kind]
+    widget = c.CTkButton(
+        parent,
+        text=text,
+        command=command,
+        font=font(kw.pop("size", 13), kw.pop("bold", True)),
+        image=icon(ico, "white" if ico == "panel-left" else tint, kw.pop("pixels", 17)) if ico else None,
+        fg_color=base,
+        hover_color=hover,
+        text_color=fg,
+        height=kw.pop("height", 37),
+        width=kw.pop("width", 34 if not text else 80),
+        border_color=LINE,
+        border_width=int(kind == "outline"),
+        corner_radius=8,
+        **kw,
+    )
+    widget.configure(cursor="hand2")
+    return widget
+
+
+def entry(parent, placeholder="", **kw):
+    return c.CTkEntry(
+        parent,
+        placeholder_text=placeholder,
+        height=kw.pop("height", 40),
+        fg_color=CARD,
+        border_color=LINE,
+        border_width=1,
+        corner_radius=8,
+        text_color=TEXT,
+        placeholder_text_color=MUTED,
+        font=font(13),
+        **kw,
+    )
+
+
+def combo(parent, choices, default=None, command=None, width=150, editable=False):
+    field = c.CTkComboBox(
+        parent,
+        values=list(choices),
+        width=width,
+        height=40,
+        corner_radius=8,
+        border_color=LINE,
+        border_width=1,
+        button_color=SOFT,
+        button_hover_color=LINE,
+        fg_color=CARD,
+        text_color=TEXT,
+        dropdown_fg_color=CARD,
+        dropdown_text_color=TEXT,
+        dropdown_hover_color=SOFT,
+        font=font(),
+        dropdown_font=font(),
+        command=command,
+        state="normal" if editable else "readonly",
+    )
+    field.set(default if default is not None else choices[0])
+    return field
+
+
+class Modal(c.CTkToplevel):
+    def __init__(self, parent, title, w=660, h=500, bg=CARD):
+        self.owner = parent.winfo_toplevel()
+        self.prior = self.owner.grab_current()
+        super().__init__(self.owner, fg_color=bg)
+        self.withdraw()
+        self.title("KERGA  •  " + title)
+        self.transient(self.owner)
+        self.grid_columnconfigure(0, weight=1)
+        self.owner.update_idletasks()
+        scale = self._get_window_scaling()
+        w = min(w, int((self.winfo_screenwidth() - 32) / scale))
+        h = min(h, int((self.winfo_screenheight() - 66) / scale))
+        x = max(
+            0,
+            min(
+                int(self.winfo_screenwidth() - w * scale),
+                int(self.owner.winfo_rootx() + (self.owner.winfo_width() - w * scale) / 2),
+            ),
+        )
+        y = max(
+            20,
+            min(
+                int(self.winfo_screenheight() - h * scale - 42),
+                int(self.owner.winfo_rooty() + (self.owner.winfo_height() - h * scale) / 2),
+            ),
+        )
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(w, h)
+        self.protocol("WM_DELETE_WINDOW", self.close)
+        self.bind("<Escape>", lambda e: self.close())
+        self.after_idle(self.show)
+
+    def show(self):
+        self.deiconify()
+        self.lift()
+        self.grab_set()
+        self.focus_set()
+
+    def close(self):
+        previous = self.prior
+        self.grab_release()
+        self.destroy()
+        if previous and previous.winfo_exists():
+            previous.grab_set()
+            previous.focus_set()
+
+
+def confirm(parent, title, text, action="Continue", danger=False):
+    win = Modal(parent, title, 490, 250)
+    win.answer = False
+    label(win, title, 19, True, INK).grid(row=0, column=0, padx=25, pady=(25, 8), sticky="w")
+    label(win, text, 14, fg=MUTED, wraplength=435, justify="left").grid(row=1, column=0, padx=25, sticky="nw")
+    win.grid_rowconfigure(1, weight=1)
+    controls = frame(win)
+    controls.grid(row=2, column=0, padx=24, pady=22, sticky="e")
+
+    def accept():
+        win.answer = True
+        win.close()
+
+    button(controls, "Cancel", win.close, kind="outline").grid(row=0, column=0, padx=10)
+    button(controls, action, accept, kind="delete" if danger else "primary", width=112).grid(row=0, column=1)
+    win.wait_window()
+    return win.answer
+
+
+def calendar_picker(parent, target):
+    try:
+        current = iso(target.get())
+    except Invalid:
+        current = date.today()
+    win = Modal(parent, "Choose date", 365, 392)
+    controls = frame(win)
+    controls.grid(row=0, column=0, pady=(19, 10))
+    days = frame(win)
+    days.grid(row=1, column=0)
+
+    def select(day):
+        target.delete(0, "end")
+        target.insert(0, day.isoformat())
+        win.close()
+        target._entry.event_generate("<<Picked>>")
+
+    def render(*_):
+        for child in days.winfo_children():
+            child.destroy()
+        m = months.index(month.get()) + 1
+        y = int(year.get())
+        for i, weekday in enumerate("Mo Tu We Th Fr Sa Su".split()):
+            label(days, weekday, 11, True, MUTED).grid(row=0, column=i, pady=5)
+        for r, week in enumerate(calendar.monthcalendar(y, m), 1):
+            for col, n in enumerate(week):
+                if n:
+                    day = date(y, m, n)
+                    button(
+                        days,
+                        str(n),
+                        lambda d=day: select(d),
+                        width=40,
+                        height=34,
+                        kind="primary" if day == current else "soft" if day == date.today() else "quiet",
+                    ).grid(row=r, column=col, padx=2, pady=2)
+
+    def move(offset):
+        index = int(year.get()) * 12 + months.index(month.get()) + offset
+        y, m = divmod(index, 12)
+        if str(y) in years:
+            year.set(str(y))
+            month.set(months[m])
+            render()
+
+    months = list(calendar.month_name)[1:]
+    years = [str(y) for y in range(date.today().year + 10, date.today().year - 132, -1)]
+    month = combo(controls, months, months[current.month - 1], render, 136)
+    year = combo(controls, years, str(current.year), render, 95)
+    button(controls, "", lambda: move(-1), "chevron-left", "quiet").grid(row=0, column=0)
+    month.grid(row=0, column=1, padx=6)
+    year.grid(row=0, column=2, padx=6)
+    button(controls, "", lambda: move(1), "chevron-right", "quiet").grid(row=0, column=3)
+    button(win, "Today", lambda: select(date.today()), "calendar-days", "soft", width=130).grid(
+        row=2, column=0, pady=8
+    )
+    render()
+
+
+def style_tree(root):
     style = ttk.Style(root)
     style.theme_use("clam")
-    size = float(root.tk.call("tk", "scaling")) / (4 / 3)
     style.configure(
-        "CarePoint.Treeview", background=WHITE, fieldbackground=WHITE, foreground=TEXT,
-        borderwidth=0, rowheight=round(33 * size), font=(FONT_FAMILY, 10),
+        "Treeview",
+        background=color(CARD),
+        fieldbackground=color(CARD),
+        foreground=color(TEXT),
+        rowheight=39,
+        borderwidth=0,
+        font=(FACE, -13),
     )
+    style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.configure(
-        "CarePoint.Treeview.Heading", background="#EAF1F6", foreground=NAVY,
-        borderwidth=0, relief="flat", padding=(7, 7), font=(FONT_FAMILY, 10, "bold"),
+        "Treeview.Heading",
+        font=(FACE, -12, "bold"),
+        background=color(BG),
+        foreground=color(MUTED),
+        relief="flat",
+        padding=(9, 10),
     )
-    style.map("CarePoint.Treeview", background=[("selected", "#CDEBE7")],
-              foreground=[("selected", NAVY)])
-    style.map("CarePoint.Treeview.Heading", background=[("active", "#DCE9F1")])
-    for orientation in ("Vertical", "Horizontal"):
-        style.configure(f"CarePoint.{orientation}.TScrollbar", background="#D1DEE8",
-                        activebackground="#B1C7D7", troughcolor="#F1F5F8", bordercolor=WHITE,
-                        lightcolor="#D1DEE8", darkcolor="#D1DEE8", arrowcolor=GRAY)
+    style.layout(
+        "Treeview.Heading",
+        [
+            ("Treeheading.cell", {"sticky": "nswe"}),
+            ("Treeheading.padding", {"sticky": "nswe", "children": [("Treeheading.text", {"sticky": "we"})]}),
+        ],
+    )
+    style.map(
+        "Treeview",
+        background=[("selected", "#126E74" if dark() else "#D2F1EB")],
+        foreground=[("selected", "white" if dark() else NAVY)],
+    )
+    style.map("Treeview.Heading", background=[("active", color(SOFT))])
+    style.configure("Treeview.Heading", borderwidth=0)
 
 
-class DataTable(ctk.CTkFrame):
-    """A Treeview with alternating rows and scrollbars sized by grid."""
+class Grid(c.CTkFrame):
+    """Sortable Treeview with independent display and record IDs."""
 
-    def __init__(self, parent, columns, *, selection="browse", horizontal=False, rows=6):
-        super().__init__(parent, fg_color=WHITE, corner_radius=0)
+    def __init__(self, parent, columns, open_row=None, height=6, single=False):
+        super().__init__(parent, fg_color=CARD, corner_radius=0)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        self.keys = [column[0] for column in columns]
-        self.tree = ttk.Treeview(self, columns=self.keys, show="headings", height=rows,
-                                 selectmode=selection, style="CarePoint.Treeview")
-        self.tree.grid(row=0, column=0, sticky="nsew")
-        for key, label, width in columns:
-            self.tree.heading(key, text=label, anchor="w")
-            pixel_width = round(width * self._get_widget_scaling())
-            self.tree.column(key, width=pixel_width, minwidth=pixel_width if horizontal else 36,
-                             anchor="w")
-        self.tree.tag_configure("striped", background="#F5F8FB")
-        vertical = ttk.Scrollbar(self, command=self.tree.yview, orient="vertical",
-                                 style="CarePoint.Vertical.TScrollbar")
-        vertical.grid(row=0, column=1, sticky="ns")
-        self.tree.configure(yscrollcommand=vertical.set)
-        if horizontal:
-            scrollbar = ttk.Scrollbar(self, command=self.tree.xview, orient="horizontal",
-                                      style="CarePoint.Horizontal.TScrollbar")
-            scrollbar.grid(row=1, column=0, sticky="ew")
-            self.tree.configure(xscrollcommand=scrollbar.set)
+        self.columns = columns
+        self.tree = t = ttk.Treeview(
+            self,
+            columns=[k for k, _, _ in columns],
+            show="headings",
+            selectmode="browse" if single else "extended",
+            height=height,
+        )
+        self.direction = False
+        self.sort_key = None
+        for k, title, width in columns:
+            t.heading(k, text=title, anchor="w", command=lambda k=k: self.sort(k))
+            t.column(k, minwidth=width, width=width, anchor="w")
+        t.grid(row=0, column=0, sticky="nsew")
+        self.y = c.CTkScrollbar(self, command=t.yview, width=12)
+        self.x = c.CTkScrollbar(self, command=t.xview, orientation="horizontal", height=12)
+        self.y.grid(row=0, column=1, sticky="ns")
+        self.x.grid(row=1, column=0, sticky="ew")
 
-    def fill(self, records, *, id_key=None):
+        def show(bar, first, last):
+            bar.set(first, last)
+            if float(first) <= 0 and float(last) >= 1:
+                bar.grid_remove()
+            else:
+                bar.grid()
+
+        t.configure(
+            yscrollcommand=lambda a, b: show(self.y, a, b), xscrollcommand=lambda a, b: show(self.x, a, b)
+        )
+        self.empty = label(self, "", 14, fg=MUTED)
+        if open_row:
+            t.bind("<Double-1>", lambda e: open_row() if t.identify_row(e.y) else None)
+            t.bind("<Return>", lambda e: open_row())
+        t.tag_configure("stripe", background=color(("#F8FBFC", "#163244")))
+        self.data = []
+
+    def sort(self, k):
+        self.direction = not self.direction if self.sort_key == k else False
+        self.sort_key = k
+        self.fill(self.data)
+
+    def fill(self, records, empty="No records yet"):
         self.tree.delete(*self.tree.get_children())
-        for index, record in enumerate(records):
-            self.tree.insert("", "end", iid=str(record[id_key]) if id_key else None,
-                             values=[record[key] for key in self.keys],
-                             tags=("striped",) if index % 2 else ())
+        self.data = list(records)
+        if self.sort_key:
 
+            def value(row):
+                raw = row.get(self.sort_key)
+                try:
+                    return (0, float(raw))
+                except (TypeError, ValueError):
+                    return (1, str(raw).casefold())
 
-def page_heading(parent, title, description):
-    frame = ctk.CTkFrame(parent, fg_color=BACKGROUND, corner_radius=0)
-    text(frame, title, size=27, weight="bold").grid(row=0, column=0, sticky="w")
-    text(frame, description, color=GRAY).grid(row=1, column=0, sticky="w", pady=(1, 0))
-    return frame
+            self.data.sort(key=value, reverse=self.direction)
+        for i, record in enumerate(self.data):
+            values = [
+                "  " + ("Unknown" if record.get(k) is None else str(record[k])) for k, _, _ in self.columns
+            ]
+            self.tree.insert("", "end", iid=str(i), values=values, tags=("stripe",) if i % 2 else ())
+        self.empty.place_forget()
+        if not records:
+            self.empty.configure(text=empty)
+            self.empty.place(relx=0.5, rely=0.6, anchor="center")
 
+    def selected(self):
+        return [self.data[int(i)] for i in self.tree.selection()]
 
-def stat_card(parent, caption, value, accent=TEAL_DARK):
-    frame = card(parent, width=120, height=76)
-    line = ctk.CTkFrame(frame, fg_color=accent, width=4, height=36, corner_radius=2)
-    line.grid(row=0, column=0, rowspan=2, sticky="ns", padx=(13, 10), pady=13)
-    text(frame, caption, size=12, color=GRAY, weight="bold").grid(row=0, column=1, sticky="w", pady=(9, 0))
-    text(frame, f"{value:,}", size=26, weight="bold").grid(row=1, column=1, sticky="w", pady=(0, 9))
-    return frame
-
-
-def brand(parent, *, size=17, wraplength=110):
-    frame = ctk.CTkFrame(parent, fg_color="transparent")
-    mark = ctk.CTkFrame(frame, width=33, height=33, corner_radius=9, fg_color=TEAL_DARK)
-    mark.grid(row=0, column=0, rowspan=2, padx=(0, 9), sticky="w")
-    mark.grid_propagate(False)
-    mark.grid_columnconfigure(0, weight=1)
-    mark.grid_rowconfigure(0, weight=1)
-    text(mark, "+", size=23, color=WHITE, weight="bold").grid(row=0, column=0, sticky="nsew")
-    text(frame, APP_NAME, size=size, color=WHITE, weight="bold", wraplength=wraplength,
-         justify="left").grid(row=0, column=1, sticky="sw")
-    return frame
+    def one(self):
+        rows = self.selected()
+        if len(rows) != 1:
+            raise Invalid("Select one record first.")
+        return rows[0]

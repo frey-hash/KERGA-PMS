@@ -1,13 +1,13 @@
 """Shared service layer used by GUI and tests. No widget has to execute SQL."""
-from datetime import date
+
 import sqlite3
+from datetime import date
 
+import validation as v
 from appointments import Calendar
-
 from config import PREFIX
 from database import check_version, get, log, now, store
 from patients import Patients
-import validation as v
 
 READS = {
     "patients": """SELECT p.*,coalesce(s.full_name,'Unknown') registrar
@@ -38,8 +38,12 @@ def display_data(table, row):
     if table == "appointments":
         r.update(date=r["starts"][:10], time=r["starts"][11:16])
     if table == "bills":
-        r.update(status="Paid" if r["paid"] == r["total"] else "Partial" if r["paid"] else "Unpaid",
-                 balance=v.money(r["total"] - r["paid"]), total=v.money(r["total"]), paid=v.money(r["paid"]))
+        r.update(
+            status="Paid" if r["paid"] == r["total"] else "Partial" if r["paid"] else "Unpaid",
+            balance=v.money(r["total"] - r["paid"]),
+            total=v.money(r["total"]),
+            paid=v.money(r["paid"]),
+        )
     return r
 
 
@@ -51,7 +55,16 @@ def matches(row, query):
         query = v.phone(query)
     except v.Invalid:
         pass
-    return any(query in v.key(value) for value in row.values())
+    compact = "".join(c for c in query if c.isdigit() or c == "+")
+    if "phone" in row and compact and not any(c.isalpha() for c in query):
+        local = row["phone"].replace("+251", "0", 1)
+        if compact in local or compact in row["phone"]:
+            return True
+    return any(
+        query in v.key(value)
+        for k, value in row.items()
+        if k not in ("revision", "phone_review", "legacy_age")
+    )
 
 
 class Clinic(Patients, Calendar):
@@ -74,31 +87,35 @@ class Clinic(Patients, Calendar):
             return [display_data(table, row) for row in db.execute(sql, params)]
 
     def find(self, table, code):
-        for row in self.rows(table):
-            if row["id"] == code:
-                return row
+        sql = READS[table].split(" ORDER BY ")[0]
+        with self.access(table) as db:
+            row = db.execute(f"SELECT * FROM ({sql}) WHERE id=? COLLATE NOCASE", (code,)).fetchone()
+            if row:
+                return display_data(table, row)
         raise v.Invalid("Record no longer available. Refresh the list.")
 
     def delete(self, table, records):
-        if table not in PREFIX or table=="staff" or not records:
+        if table not in PREFIX or table == "staff" or not records:
             raise v.Invalid("Select records first.")
         with self.access(table, True, admin_only=True) as db:
             for item in records:
                 old = check_version(db, table, item)
-                if table == "staff" and old["id"] == self.actor:
-                    raise v.Invalid("You cannot remove your own account.")
                 db.execute(f"DELETE FROM {table} WHERE id=?", (old["id"],))
                 log(db, self.actor, "Deleted · " + table, old["id"])
 
     def _save_link(self, table, values, original):
+        if table not in ("medical", "bills"):
+            raise v.Invalid("Invalid linked record type.")
         with self.access(table, True) as db:
             old = check_version(db, table, original)
             get(db, "patients", values["patient_id"])
             if table == "medical":
                 get(db, "doctors", values["doctor_id"])
             where = " AND ".join(k + "=?" for k in values)
-            if db.execute(f"SELECT id FROM {table} WHERE {where} AND id<>?",
-                          (*values.values(), old["id"] if old else "")).fetchone():
+            if db.execute(
+                f"SELECT id FROM {table} WHERE {where} AND id<>?",
+                (*values.values(), old["id"] if old else ""),
+            ).fetchone():
                 raise v.Invalid("This entry already exists.")
             values.update(updated=now())
             if not old:
@@ -111,11 +128,18 @@ class Clinic(Patients, Calendar):
         visit = v.iso(data.get("visit"), "Visit date")
         if visit > date.today():
             raise v.Invalid("A visit cannot be in the future.")
-        return self._save_link("medical", dict(
-            patient_id=data.get("patient_id"), doctor_id=data.get("doctor_id"), visit=visit.isoformat(),
-            diagnosis=v.field(data.get("diagnosis"), "Diagnosis", 500),
-            treatment=v.field(data.get("treatment"), "Treatment", 1000),
-            notes=v.field(data.get("notes"), "Notes", 2000, False)), original)
+        return self._save_link(
+            "medical",
+            dict(
+                patient_id=data.get("patient_id"),
+                doctor_id=data.get("doctor_id"),
+                visit=visit.isoformat(),
+                diagnosis=v.field(data.get("diagnosis"), "Diagnosis", 500),
+                treatment=v.field(data.get("treatment"), "Treatment", 1000),
+                notes=v.field(data.get("notes"), "Notes", 2000, False),
+            ),
+            original,
+        )
 
     def save_bill(self, data, original=None):
         amount = v.cents(data.get("total"))
@@ -125,13 +149,22 @@ class Clinic(Patients, Calendar):
         billed = v.iso(data.get("billed"), "Billing date")
         if billed > date.today():
             raise v.Invalid("Billing date cannot be in the future.")
-        return self._save_link("bills", dict(
-            patient_id=data.get("patient_id"), service=v.field(data.get("service"), "Service"),
-            billed=billed.isoformat(), total=amount, paid=paid), original)
+        return self._save_link(
+            "bills",
+            dict(
+                patient_id=data.get("patient_id"),
+                service=v.field(data.get("service"), "Service"),
+                billed=billed.isoformat(),
+                total=amount,
+                paid=paid,
+            ),
+            original,
+        )
 
     def backup(self, destination):
         """Use SQLite's snapshot API. Never overwrite an existing backup."""
         from pathlib import Path
+
         with self.access("settings", admin_only=True) as db:
             with Path(destination).open("xb"):
                 pass

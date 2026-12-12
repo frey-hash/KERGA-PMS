@@ -1,185 +1,454 @@
-"""Launch CarePoint and manage the single desktop window and session."""
+"""Launch KERGA and manage one native window and active staff session."""
 
 import argparse
+import json
 import sqlite3
 import sys
-from datetime import date
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from tkinter import TclError, messagebox
 
 import customtkinter as ctk
 
 from auth import AccessDenied, AuthenticationError, AuthService
-from config import ADMIN, APP_NAME, BACKGROUND, DATABASE_PATH, GRAY, NAVY, NAVY_DARK, ROLE_LABELS, WHITE
+from clinic import Clinic
+from config import APP_NAME, ASSETS, DATABASE_PATH, NAV, ROLE_LABELS, TITLE
 from dashboard import DashboardPage
-from database import Database
-from login import LoginPage
+from database import Database, SessionExpired
+from login import LoginPage, Splash
 from operations import PatientService
-from patient_page import PatientPage
+from records import Records
+from registration import PatientForm
 from reporting import ReportService
 from reports import ReportsPage
-from ui import brand, button, configure_tables, text
-from users import UsersPage
+from settings import Settings
+from ui import (
+    ACCENT,
+    BG,
+    CARD,
+    INK,
+    MUTED,
+    TEAL,
+    art,
+    button,
+    frame,
+    icon,
+    label,
+    style_tree,
+)
 from validation import ValidationError
+
+DESCRIPTIONS = dict(
+    dashboard="Overview of patient records and activity",
+    patients="Search and update patient information",
+    register="Enter details for a new patient",
+    doctors="Manage doctors and availability",
+    appointments="Manage bookings and visit status",
+    medical="Review visits and treatment notes",
+    bills="Track charges and payments in ETB",
+    reports="Registration statistics by date and age",
+    staff="Manage staff access and reset passwords",
+    logs="Staff actions and duplicate overrides",
+    settings="Workspace preferences and local data",
+)
+SIDEBAR = "#073F54"
 
 
 class Application(ctk.CTk):
     """Own the current session and switch CTkFrame pages inside one window."""
 
-    def __init__(self, database_path=DATABASE_PATH):
-        self.database = Database(database_path)
-        self.database.initialize()
-        ctk.set_appearance_mode("light")
-        super().__init__(fg_color=BACKGROUND)
-        self.title(APP_NAME)
-        self.geometry("1140x680")
+    def __init__(self, database_path=DATABASE_PATH, *, splash=True):
+        self.pref_file = Path(database_path).parent / "kerga.local"
+        try:
+            self.pref = json.loads(self.pref_file.read_text(encoding="utf-8"))
+            if not isinstance(self.pref, dict):
+                self.pref = {}
+        except (OSError, ValueError):
+            self.pref = {}
+        ctk.set_appearance_mode("Dark" if self.pref.get("theme") == "Dark" else "Light")
+        super().__init__(fg_color=BG)
+        art.cache_clear()
+        icon.cache_clear()
+        self.title(TITLE)
+        # Keep the native controls reachable on smaller or high-DPI displays.
+        scale = self._get_window_scaling()
+        ratio = min(
+            1, self.winfo_screenwidth() / (1030 * scale), (self.winfo_screenheight() - 68) / (625 * scale)
+        )
+        if ratio < 1:
+            ctk.set_widget_scaling(ratio)
+            ctk.set_window_scaling(ratio)
+        screen_scale = self._get_window_scaling()
+        width = min(1280, int((self.winfo_screenwidth() - 10) / screen_scale))
+        height = min(730, int((self.winfo_screenheight() - 68) / screen_scale))
+        self.geometry(f"{width}x{height}")
         self.minsize(1020, 625)
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        configure_tables(self)
+        self.user = self.screen = self.page = self.clinic = self.destination = None
+        self.collapsed = False
+        self.banner = None
+        self.failures = []
+        self.protocol("WM_DELETE_WINDOW", self.shutdown)
+        self.bind("<Control-l>", lambda _: self.lock() if self.user else None)
+        if sys.platform == "win32":
+            self.after(220, lambda: self.iconbitmap(str(ASSETS / "KERGA.ico")))
+        else:
+            from PIL import Image, ImageTk
 
-        self.auth = AuthService(self.database)
-        self.patients = PatientService(self.database, self.auth)
+            self.iconphoto(True, ImageTk.PhotoImage(Image.open(ASSETS / "logo-transparent.png")))
+        style_tree(self)
+        if splash:
+            self.screen = Splash(self)
+            self.screen.grid(row=0, column=0, sticky="nsew")
+            self.after(35, lambda: self.start(database_path))
+        else:
+            self.ready(Database(database_path))
+        self.after(1000, self.tick)
+        self.after(12000, self.verify_session)
+
+    def start(self, path):
+        self.screen.stage("Checking database…", 0.32)
+        pool = ThreadPoolExecutor(max_workers=1)
+
+        def load():
+            db = Database(path)
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg  # noqa: F401
+
+            return db
+
+        task = pool.submit(load)
+        pool.shutdown(wait=False)
+
+        def poll():
+            if task.done():
+                if task.exception():
+                    messagebox.showerror("KERGA startup", str(task.exception()), parent=self)
+                    self.destroy()
+                    return
+                self.screen.stage("Loading interface…", 1)
+                self.after(50, lambda: self.ready(task.result()))
+            else:
+                self.screen.progress.set(min(0.88, self.screen.progress.get() + 0.035))
+                self.after(40, poll)
+
+        self.after(50, poll)
+
+    def ready(self, database):
+        self.database = database
+        self.auth = AuthService(database)
+        self.patients = PatientService(database, self.auth)
         self.reports = ReportService(self.patients)
-        self.user = None
-        self.screen = None
-        self.page = None
         self.show_login()
 
-    def show_login(self):
+    def show_login(self, locked=None):
         setup = self.auth.needs_setup()
         if self.screen is not None:
             self.screen.destroy()
         self.page = None
-        self.screen = LoginPage(self, self, setup=setup)
+        self.title(TITLE + "  •  " + ("Administrator setup" if setup else "Locked" if locked else "Login"))
+        self.screen = LoginPage(self, self, setup=setup, locked=locked)
         self.screen.grid(row=0, column=0, sticky="nsew")
 
     def create_admin(self, full_name, username, password, confirmation):
-        success, _ = self.perform(self.auth.setup_admin, full_name, username, password, confirmation)
-        if success:
+        try:
+            self.auth.setup_admin(full_name, username, password, confirmation)
+        except ValidationError as error:
+            self.screen.error.configure(text=str(error))
+            return
+        except AccessDenied:
             self.show_login()
-            messagebox.showinfo("Setup complete", "The administrator account is ready. Sign in to continue.",
-                                parent=self)
-        elif not self.auth.needs_setup():
-            self.show_login()
+            return
+        self.show_login()
+        self.screen.username.delete(0, "end")
+        self.screen.username.insert(0, username)
+        self.screen.error.configure(text="Administrator created. Sign in to continue.", text_color=ACCENT)
+        self.screen.password.focus_set()
 
     def sign_in(self, username, password):
-        success, user = self.perform(self.auth.login, username, password)
-        if success:
-            self.user = user
-            self._build_workspace()
-            self.navigate("Dashboard")
+        try:
+            if self.screen.locked:
+                username = self.screen.locked
+            self.user = self.auth.login(username, password)
+        except (AuthenticationError, ValidationError) as error:
+            self.screen.error.configure(text=str(error), text_color=("#B73549", "#FF8994"))
+            return
+        if not self.screen.locked:
+            self.pref["username"] = self.user.username if self.screen.remember.get() else ""
+            self.save_preferences()
+        self.clinic = Clinic(self.database, self.auth)
+        self._build_workspace()
+        self.navigate("dashboard")
 
-    def logout(self):
-        self.auth.logout()
-        self.user = None
-        self.show_login()
+    def shutdown(self):
+        if self.user:
+            try:
+                self.clinic.logout()
+            except sqlite3.Error:
+                self.auth.logout()
+        self.destroy()
+
+    def lock(self):
+        self.logout(self.user.username)
+
+    def logout(self, locked=None):
+        for child in self.winfo_children():
+            if isinstance(child, ctk.CTkToplevel):
+                child.destroy()
+        if self.clinic:
+            try:
+                self.clinic.logout()
+            except sqlite3.Error:
+                pass
+            finally:
+                self.auth.logout()
+        self.user = self.clinic = None
+        self.show_login(locked)
+
+    def save_preferences(self):
+        try:
+            self.pref_file.write_text(
+                json.dumps({k: self.pref.get(k, "") for k in ("theme", "username")}), encoding="utf-8"
+            )
+        except OSError:
+            self.notify("Could not save preferences")
+
+    def theme(self, value):
+        self.pref["theme"] = value
+        self.save_preferences()
+        ctk.set_appearance_mode(value)
+        style_tree(self)
+        self.after_idle(lambda: self.navigate(self.destination) if self.user else None)
 
     def _build_workspace(self):
         self.screen.destroy()
-        self.screen = ctk.CTkFrame(self, fg_color=BACKGROUND, corner_radius=0)
+        self.screen = frame(self, BG)
         self.screen.grid(row=0, column=0, sticky="nsew")
         self.screen.grid_columnconfigure(1, weight=1)
         self.screen.grid_rowconfigure(1, weight=1)
-
-        sidebar = ctk.CTkFrame(self.screen, width=176, fg_color=NAVY, corner_radius=0)
-        sidebar.grid(row=0, column=0, rowspan=2, sticky="nsew")
-        sidebar.grid_propagate(False)
-        sidebar.grid_columnconfigure(0, weight=1)
-        sidebar.grid_rowconfigure(7, weight=1)
-        brand(sidebar, size=15).grid(row=0, column=0, sticky="w", padx=12, pady=(15, 21))
-
-        self.navigation = {}
-        destinations = ["Dashboard", "Manage Patients", "Reports"]
-        if self.user.role == ADMIN:
-            destinations.append("User Accounts")
-        for index, name in enumerate(destinations, start=1):
-            control = button(sidebar, name, lambda destination=name: self.navigate(destination),
-                             color=NAVY, hover="#1D465D", text_color="#DCE9F0", width=130,
-                             height=38, anchor="w")
-            control.grid(row=index, column=0, sticky="ew", padx=10, pady=2)
-            self.navigation[name] = control
-        button(sidebar, "Log out", self.logout, color=NAVY_DARK, hover="#1D465D",
-               height=36, anchor="w").grid(row=8, column=0, sticky="ew", padx=10, pady=(4, 14))
-
-        header = ctk.CTkFrame(self.screen, fg_color=WHITE, corner_radius=0, height=56)
-        header.grid(row=0, column=1, sticky="ew")
-        header.grid_propagate(False)
+        self.build_sidebar()
+        header = frame(self.screen)
+        header.grid(row=0, column=1, sticky="ew", padx=22, pady=(19, 18))
         header.grid_columnconfigure(0, weight=1)
-        header.grid_rowconfigure(0, weight=1)
-        self.date_label = text(header, "", color=GRAY, size=12)
-        self.date_label.grid(row=0, column=0, sticky="w", padx=19)
-        self.name_label = text(header, "", weight="bold", size=13)
-        self.name_label.grid(row=0, column=1, sticky="e", padx=(0, 10))
-        role_chip = ctk.CTkFrame(header, fg_color="#E6F4F1", corner_radius=6)
-        role_chip.grid(row=0, column=2, sticky="e", padx=(0, 19))
-        text(role_chip, ROLE_LABELS[self.user.role], color="#09685F", size=11, weight="bold").grid(
-            row=0, column=0, padx=8, pady=1
+        self.heading = label(header, "", 27, True, INK, height=34)
+        self.heading.grid(row=0, column=0, sticky="w")
+        self.description = label(header, "", 13, fg=MUTED, justify="left")
+        self.description.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        clock = frame(header, CARD, 18, 1)
+        clock.grid(row=0, column=1, rowspan=2, padx=(4, 12))
+        self.date_label = label(
+            clock, "", 12, True, INK, image=icon("calendar-days", "accent"), compound="left"
         )
-
-        self.content = ctk.CTkFrame(self.screen, fg_color=BACKGROUND, corner_radius=0)
-        self.content.grid(row=1, column=1, sticky="nsew", padx=19, pady=(12, 15))
+        self.date_label.grid(row=0, column=0, padx=13, pady=9)
+        profile = frame(header, CARD, 22, 1)
+        profile.grid(row=0, column=2, rowspan=2)
+        label(
+            profile,
+            "",
+            image=icon("user-round", "white", 21),
+            width=35,
+            height=35,
+            anchor="center",
+            corner_radius=18,
+            fg_color=TEAL,
+        ).grid(row=0, column=0, rowspan=2, padx=9)
+        self.name_label = label(profile, "", 13, True, INK, height=17)
+        self.name_label.grid(row=0, column=1, pady=(7, 0), sticky="w")
+        label(profile, ROLE_LABELS[self.user.role], 11, fg=MUTED, height=16).grid(
+            row=1, column=1, pady=(0, 7), sticky="w"
+        )
+        button(profile, "", self.lock, "lock-keyhole", "quiet", height=31, width=29).grid(
+            row=0, column=2, rowspan=2, padx=(4, 9)
+        )
+        self.content = frame(self.screen)
+        self.content.grid(row=1, column=1, sticky="nsew", padx=21)
         self.content.grid_rowconfigure(0, weight=1)
         self.content.grid_columnconfigure(0, weight=1)
+        footer = frame(self.screen, height=42)
+        footer.grid(row=2, column=1, sticky="ew")
+        label(footer, image=art("footer", 810, 44)).place(relx=1, rely=1, anchor="se")
+
+    def build_sidebar(self):
+        slim = self.collapsed
+        w = 78 if slim else 226
+        self.sidebar = side = frame(self.screen, SIDEBAR, width=w)
+        side.grid(row=0, column=0, rowspan=3, sticky="ns")
+        side.grid_propagate(False)
+        side.grid_columnconfigure(0, weight=1)
+        side.grid_rowconfigure(1, weight=1)
+        brand = frame(side)
+        brand.grid(row=0, column=0, pady=(17, 12))
+        label(brand, image=art("logo-sidebar", 49, 45)).grid(row=0, column=0, rowspan=2, padx=(0, 6))
+        if not slim:
+            label(brand, "KERGA PMS", 19, True, "white", height=23).grid(row=0, column=1, sticky="sw")
+            label(brand, "Patient Management System", 9, fg="#D4F0EE", height=15).grid(
+                row=1, column=1, sticky="nw"
+            )
+        menu = ctk.CTkScrollableFrame(
+            side,
+            width=w - 20,
+            fg_color=SIDEBAR,
+            corner_radius=0,
+            scrollbar_button_color=SIDEBAR,
+            scrollbar_button_hover_color="#327487",
+        )
+        menu.grid(row=1, column=0, sticky="nsew", padx=(8, 0))
+        menu.grid_columnconfigure(0, weight=1)
+        self.navigation = {}
+        for i, (k, (name, ico)) in enumerate(NAV.items()):
+            if not self.clinic.allowed(k):
+                continue
+            if k in ("reports", "settings"):
+                frame(menu, "#326172", height=1).grid(row=i * 2, column=0, sticky="ew", padx=10, pady=7)
+
+            def go(key=k):
+                self.navigate(key)
+
+            b = button(
+                menu,
+                "" if slim else "  " + name,
+                go,
+                ico,
+                "nav",
+                anchor="center" if slim else "w",
+                width=45 if slim else 192,
+                height=37,
+                pixels=18,
+                bold=False,
+                border_spacing=8,
+            )
+            b.grid(row=i * 2 + 1, column=0, sticky="ew", pady=1)
+            self.navigation[k] = b
+        tools = frame(side)
+        tools.grid(row=2, column=0, padx=9, pady=(2, 7), sticky="ew")
+        tools.grid_columnconfigure(0, weight=1)
+        button(
+            tools,
+            "" if slim else "  Logout",
+            self.logout,
+            "log-out",
+            "nav",
+            anchor="center" if slim else "w",
+            width=41,
+            height=35,
+            bold=False,
+            border_spacing=8,
+        ).grid(row=0, column=0, sticky="ew")
+        button(tools, "", self.collapse, "panel-left", "nav", width=33, height=33).grid(
+            row=int(slim), column=int(not slim)
+        )
+        if not slim:
+            label(side, image=art("landscape", 226, 83)).grid(row=3, column=0, sticky="s")
+
+    def collapse(self):
+        self.collapsed = not self.collapsed
+        self.sidebar.destroy()
+        self.build_sidebar()
+        self.highlight()
+
+    def highlight(self):
+        for k, b in self.navigation.items():
+            selected = k == self.destination
+            b.configure(
+                fg_color="#0C8A84" if selected else "transparent",
+                hover_color="#0A817B" if selected else "#15536A",
+                image=icon(NAV[k][1], "white" if selected else "nav", 18),
+            )
 
     def refresh_identity(self):
-        success, user = self.perform(self.auth.current_user)
-        if success and self.user is not None:
-            self.user = user
-            self.name_label.configure(text=user.full_name)
-            self.date_label.configure(text=date.today().strftime("%A, %d %B %Y"))
-        return success
+        self.user = self.auth.current_user()
+        name = self.user.full_name
+        self.name_label.configure(text=name if len(name) < 17 else name[:15] + "…")
+        self.clock()
+
+    def clock(self):
+        compact = self.winfo_width() / self._get_window_scaling() < 1140
+        mask = "  %d %b %Y  %H:%M" if compact else "   %a, %b %d, %Y   %I:%M %p"
+        self.date_label.configure(text=datetime.now().strftime(mask))
+
+    def verify_session(self):
+        try:
+            if self.user:
+                self.auth.current_user()
+        except AccessDenied:
+            self.logout()
+        except sqlite3.Error:
+            pass
+        finally:
+            self.after(12000, self.verify_session)
+
+    def tick(self):
+        if self.user:
+            self.clock()
+        self.after(1000, self.tick)
 
     def navigate(self, destination):
-        if self.user is None or not self.refresh_identity():
+        if not self.user:
             return
-        if destination not in self.navigation or (destination == "User Accounts" and self.user.role != ADMIN):
-            messagebox.showerror("Access denied", "This page is unavailable for your role.", parent=self)
-            return
+        self.refresh_identity()
+        if destination not in self.navigation:
+            raise AccessDenied("This page is unavailable for your role.")
         if self.page is not None:
             self.page.destroy()
-        for name, control in self.navigation.items():
-            control.configure(fg_color="#21566A" if name == destination else NAVY,
-                              text_color=WHITE if name == destination else "#DCE9F0")
-        if destination == "Dashboard":
-            self.page = DashboardPage(self.content, self)
-        elif destination == "Manage Patients":
-            self.page = PatientPage(self.content, self, self.user)
-        elif destination == "Reports":
-            self.page = ReportsPage(self.content, self, self.user)
+        self.destination = destination
+        self.title(APP_NAME + "  •  " + NAV[destination][0])
+        self.heading.configure(text=NAV[destination][0])
+        self.description.configure(text=DESCRIPTIONS[destination])
+        self.highlight()
+        pages = {
+            "dashboard": DashboardPage,
+            "register": PatientForm,
+            "reports": ReportsPage,
+            "settings": Settings,
+        }
+        if destination in pages:
+            self.page = pages[destination](self.content, self)
         else:
-            self.page = UsersPage(self.content, self)
+            self.page = Records(self.content, self, destination)
         self.page.grid(row=0, column=0, sticky="nsew")
 
-    def perform(self, action, *args, **kwargs):
-        """Run a service action and translate expected errors into desktop dialogs."""
-        try:
-            return True, action(*args, **kwargs)
-        except AuthenticationError as error:
-            messagebox.showerror("Sign-in failed", str(error), parent=self)
-        except ValidationError as error:
-            messagebox.showwarning("Check the information", str(error), parent=self)
-        except AccessDenied as error:
-            messagebox.showerror("Access denied", str(error), parent=self)
-            if self.user is not None:
-                try:
-                    self.auth.current_user()
-                except AccessDenied:
-                    self.after_idle(self.logout)
-                except sqlite3.Error:
-                    # A temporary database failure must not hide the original access message.
-                    pass
-        except sqlite3.Error:
-            messagebox.showerror("Database error", f"{APP_NAME} could not complete the database operation. "
-                                 "Close other database tools and try again.", parent=self)
-        except OSError as error:
-            messagebox.showerror("File error", f"{APP_NAME} could not complete the file operation.\n{error}", parent=self)
-        return False, None
+    def refresh(self):
+        self.refresh_identity()
+        if hasattr(self.page, "refresh"):
+            self.page.refresh()
+
+    def notify(self, message):
+        if self.banner and self.banner.winfo_exists():
+            self.banner.destroy()
+        self.banner = label(
+            self.screen,
+            "   " + message + "   ",
+            13,
+            True,
+            "white",
+            fg_color="#08796D",
+            height=38,
+            corner_radius=10,
+        )
+        self.banner.place(relx=0.98, y=22, anchor="ne")
+        banner = self.banner
+        self.after(3600, lambda: banner.destroy() if banner.winfo_exists() else None)
+
+    def report_callback_exception(self, kind, error, tb):
+        if isinstance(error, (AccessDenied, SessionExpired)):
+            if isinstance(error, SessionExpired) or self.auth._user_id is None:
+                self.logout()
+            messagebox.showerror("KERGA — Access denied", str(error), parent=self)
+        elif isinstance(error, (ValidationError, OSError, sqlite3.Error)):
+            messagebox.showwarning(
+                "KERGA — Check the information", str(error), parent=self.grab_current() or self
+            )
+        else:
+            self.failures.append(str(error))
+            super().report_callback_exception(kind, error, tb)
 
 
 def main():
     parser = argparse.ArgumentParser(description=f"Launch {APP_NAME}.")
-    parser.add_argument("--database", type=Path, default=DATABASE_PATH, help="open a separate SQLite database")
+    parser.add_argument(
+        "--database", type=Path, default=DATABASE_PATH, help="open a separate SQLite database"
+    )
     arguments = parser.parse_args()
     try:
         app = Application(arguments.database)
