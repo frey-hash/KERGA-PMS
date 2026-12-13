@@ -35,6 +35,8 @@ from ui import (
     frame,
     icon,
     label,
+    pixels,
+    set_text_size,
     style_tree,
 )
 from validation import ValidationError
@@ -66,6 +68,7 @@ class Application(ctk.CTk):
                 self.pref = {}
         except (OSError, ValueError):
             self.pref = {}
+        self.pref["text_size"] = set_text_size(self.pref.get("text_size"))
         ctk.set_appearance_mode("Dark" if self.pref.get("theme") == "Dark" else "Light")
         super().__init__(fg_color=BG)
         art.cache_clear()
@@ -209,10 +212,24 @@ class Application(ctk.CTk):
     def save_preferences(self):
         try:
             self.pref_file.write_text(
-                json.dumps({k: self.pref.get(k, "") for k in ("theme", "username")}), encoding="utf-8"
+                json.dumps({k: self.pref.get(k, "") for k in ("theme", "username", "text_size")}),
+                encoding="utf-8",
             )
         except OSError:
             self.notify("Could not save preferences")
+
+    def resize_text(self, value):
+        if value == self.pref["text_size"]:
+            return
+        self.pref["text_size"] = set_text_size(value)
+        self.save_preferences()
+        self.after_idle(self.rebuild_settings)
+
+    def rebuild_settings(self):
+        if self.user and self.destination == "settings":
+            style_tree(self)
+            self._build_workspace()
+            self.navigate("settings")
 
     def theme(self, value):
         self.pref["theme"] = value
@@ -233,8 +250,9 @@ class Application(ctk.CTk):
         header.grid_columnconfigure(0, weight=1)
         self.heading = label(header, "", 27, True, INK, height=34)
         self.heading.grid(row=0, column=0, sticky="w")
-        self.description = label(header, "", 13, fg=MUTED, justify="left")
-        self.description.grid(row=1, column=0, sticky="w", pady=(3, 0))
+        self.description = label(header, "", 12, fg=MUTED, justify="left")
+        self.description.grid(row=1, column=0, sticky="ew", pady=(3, 0))
+        self.description.bind("<Configure>", self.wrap_description)
         clock = frame(header, CARD, 18, 1)
         clock.grid(row=0, column=1, rowspan=2, padx=(4, 12))
         self.date_label = label(
@@ -271,7 +289,7 @@ class Application(ctk.CTk):
 
     def build_sidebar(self):
         slim = self.collapsed
-        w = 78 if slim else 226
+        w = 78 if slim else (260 if pixels() > 16 else 242)
         self.sidebar = side = frame(self.screen, SIDEBAR, width=w)
         side.grid(row=0, column=0, rowspan=3, sticky="ns")
         side.grid_propagate(False)
@@ -339,7 +357,7 @@ class Application(ctk.CTk):
             row=int(slim), column=int(not slim)
         )
         if not slim:
-            label(side, image=art("landscape", 226, 83)).grid(row=3, column=0, sticky="s")
+            label(side, image=art("landscape", w, 74)).grid(row=3, column=0, sticky="s")
 
     def collapse(self):
         self.collapsed = not self.collapsed
@@ -359,13 +377,21 @@ class Application(ctk.CTk):
     def refresh_identity(self):
         self.user = self.auth.current_user()
         name = self.user.full_name
-        self.name_label.configure(text=name if len(name) < 17 else name[:15] + "…")
+        self.name_label.configure(text=name if len(name) < 16 else name[:13] + "…")
         self.clock()
 
     def clock(self):
-        compact = self.winfo_width() / self._get_window_scaling() < 1140
+        width = self.winfo_width() / self._get_window_scaling()
+        compact = width < 1270 or pixels() > 16
         mask = "  %d %b %Y  %H:%M" if compact else "   %a, %b %d, %Y   %I:%M %p"
+        if width < 1110 and pixels() > 16:
+            mask = "  %d %b   %H:%M"
         self.date_label.configure(text=datetime.now().strftime(mask))
+
+    def wrap_description(self, _event):
+        available = max(120, int(self.description.winfo_width() / self._get_window_scaling()) - 3)
+        if self.description.cget("wraplength") != available:
+            self.description.configure(wraplength=available)
 
     def verify_session(self):
         try:

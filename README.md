@@ -6,6 +6,14 @@ A native Python desktop application for a university practical. KERGA uses Custo
 
 ![Dashboard with eight fictional patients](docs/screens/dashboard.png)
 
+## Display options in version 1.1
+
+The setup, sign-in and lock screens use a high-resolution hospital image with a curved border and a decorative footer that adapt to the window. The original KERGA logo is unchanged.
+
+In **Settings → Text size**, choose **Compact** (14 px), **Standard** (16 px, the default) or **Large** (18 px). These are base text sizes before display scaling. Headings, form controls, tables, navigation and charts adjust together. The app remembers the choice on this device.
+
+If you already run version 1.0, close KERGA and extract the **1.1 Update** ZIP. Copy its contents, including the `assets` folder, into the existing folder containing `Start KERGA.cmd`. Merge folders and replace matching files. Leave the `data` folder in place. Start KERGA as usual and sign in with your existing account. The update ZIP contains only application code and the new hospital image.
+
 ## Start on Windows
 
 1. Extract the complete ZIP into a writable folder. Keep the files and subfolders together.
@@ -44,7 +52,7 @@ The demo creates eight fictional patients, two doctors, three future appointment
 - Add an available doctor before scheduling a visit. Use the search buttons to find a patient and a doctor. Times are local, in 24-hour format. Type a time or choose a suggested start. **Settings** changes the duration for future bookings.
 - **Billing** uses ETB. The amount paid is the cumulative payment against a bill. Edit the bill to record a higher paid total. A balance of zero marks it paid.
 - **Reports** accepts optional inclusive dates and shows patient registration counts and ages. Administrators can export the patients in the displayed date range. **Activity Logs** records actions and duplicate overrides.
-- Use the lock button or Ctrl+L before stepping away. Locking clears the workspace and unsaved edits. The same account can unlock or another user can switch accounts. Remember username saves only the name, alongside the display mode.
+- Use the lock button or Ctrl+L before stepping away. Locking clears the workspace and unsaved edits. The same account can unlock or another user can switch accounts. Remember username saves only the name, alongside the display mode and text size.
 - **Settings** lets an administrator save a verified snapshot to a new file. Protect databases, backups and CSV files with operating-system permissions and encryption.
 
 ## Project materials

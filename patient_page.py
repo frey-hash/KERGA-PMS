@@ -5,7 +5,7 @@ import customtkinter as c
 from config import NAV
 from records import COLUMNS
 from registration import edit_dialog
-from ui import ACCENT, CARD, INK, MUTED, SOFT, Grid, Modal, button, frame, label
+from ui import ACCENT, CARD, INK, MUTED, SOFT, Grid, Modal, button, font, frame, label
 
 
 def info(parent, fields):
@@ -73,6 +73,7 @@ def details(parent, app, code, readonly=False):
     badge.grid(row=0, column=1)
     tabs = c.CTkTabview(
         win,
+        segmented_button_font=font(12, True),
         fg_color=CARD,
         segmented_button_selected_color=("#9AE1D7", "#087E75"),
         segmented_button_selected_hover_color="#08776B",

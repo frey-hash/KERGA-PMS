@@ -16,7 +16,9 @@ The supplied specification ends during section 16. The medical record, doctor, b
 
 ## Visual assets
 
-The supplied KERGA_Original_Design_HD.png file decodes as a 1536 × 1024 WebP image. The K mark, medical cross, green swoosh, internal diamonds, hospital, stethoscope, landscape and decorative waves come from crops of that image. Assets were converted to PNG, with transparent margins where needed. The Windows ICO contains several sizes. The dark variant uses the mark from the original sidebar. Text, forms, charts and navigation are native widgets. System fonts and the OS window frame differ between platforms. Resampling small artwork from the board can soften its edges on large displays.
+The supplied KERGA_Original_Design_HD.png file decodes as a 1536 × 1024 WebP image. The K mark, medical cross, green swoosh, internal diamonds, stethoscope, landscape and dashboard footer come from that board. Assets were converted to PNG, with transparent margins where needed. The Windows ICO contains several sizes. The authentication screens use the same original mark in both themes, with a white backing in dark mode.
+
+In version 1.1, the hospital image on the authentication screens is an AI reconstruction of the reference building at 1024 × 1536. It represents a fictional clinic. The application preserves the image proportions and draws the curved edge, footer waves and repeating diamond pattern at the actual window resolution. Text, forms, charts and navigation remain interactive. System fonts and the OS window frame differ between platforms.
 
 The UI uses navy #0B3D5C, teal #0D9488, green #22C55E, mint #E6F4F1 and white, with supporting accessible text and action shades. The extended navigation scrolls when needed and can collapse. The login option remembers only a username. Password recovery is an administrator action in User Management. There is no public password reset link.
 

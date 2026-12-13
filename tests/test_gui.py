@@ -81,6 +81,62 @@ class DesktopTests(unittest.TestCase):
         self.app.update()
         self.assertEqual(form.error.cget("text"), "")
 
+    def test_setup_and_login_artwork_resizes_with_window(self):
+        from auth_artwork import clinic_photo
+
+        self.assertGreaterEqual(clinic_photo().height, 1536)
+        for geometry in ("1020x625", "1366x768"):
+            self.app.geometry(geometry)
+            self.app.update()
+            self.app.after(120, self.app.quit)
+            self.app.mainloop()
+            screen = self.app.screen
+            photo = screen.background.cget("image").cget("light_image")
+            self.assertEqual(photo.size, (screen.winfo_width(), screen.winfo_height()))
+            self.assertGreaterEqual(screen.form.winfo_y(), 0)
+            self.assertLess(screen.form.winfo_y() + screen.form.winfo_height(), screen.winfo_height())
+            self.assertLess(screen.form.winfo_x() + screen.form.winfo_width(), screen.winfo_width())
+            if screen.setup:
+                self.app.create_admin("Demo Administrator", "owner", self.password, self.password)
+        self.assertFalse(self.app.screen.setup)
+
+    def test_text_size_across_pages_and_restart(self):
+        from tkinter import ttk
+
+        from main import Application
+
+        self.setup_admin()
+        self.app.geometry("1020x625")
+        self.app.navigate("settings")
+        self.assertEqual(self.app.page.text_size.get(), "Standard")
+        for choice, expected in (("Compact", 14), ("Standard", 16), ("Large", 18)):
+            self.app.page.text_size.cget("command")(choice)
+            self.app.update()
+            self.assertEqual(self.app.page.text_size.get(), choice)
+            self.assertEqual(self.app.navigation["patients"].cget("font").cget("size"), expected)
+            self.assertIn(
+                str(-round(expected * self.app._get_window_scaling())),
+                ttk.Style(self.app).lookup("Treeview", "font"),
+            )
+        self.app.navigate("register")
+        self.assertEqual(self.app.page.fields["name"].cget("font").cget("size"), 18)
+        self.app.navigate("dashboard")
+        self.app.update()
+        fig = self.app.page.chart.graph.figure
+        labels = [label for label in fig.texts if "%" in label.get_text()]
+        self.assertEqual(len(labels), 2)
+        for caption in labels:
+            self.assertLessEqual(caption.get_window_extent().x1, fig.bbox.width)
+        self.app.logout()
+        self._close()
+        self.app = Application(self.directory / "kerga.db", splash=False)
+        self.app.update()
+        self.assertFalse(self.app.screen.setup)
+        self.assertEqual(self.app.screen.username.cget("font").cget("size"), 18)
+        self.sign_in("owner", self.password)
+        self.app.navigate("settings")
+        self.assertEqual(self.app.page.text_size.get(), "Large")
+
     def test_administrator_patient_workflow_and_reports(self):
         self.setup_admin()
         self.app.navigate("register")

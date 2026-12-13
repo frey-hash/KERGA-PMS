@@ -5,7 +5,7 @@ from tkinter import filedialog
 
 import customtkinter as c
 
-from ui import CARD, INK, MUTED, button, combo, dark, frame, icon, label
+from ui import CARD, INK, MUTED, TEXT_SIZES, button, combo, dark, frame, icon, label
 
 
 class Settings(c.CTkScrollableFrame):
@@ -28,8 +28,13 @@ class Settings(c.CTkScrollableFrame):
         combo(theme, ["Light", "Dark"], "Dark" if dark() else "Light", app.theme).grid(
             row=0, column=2, rowspan=2, padx=20
         )
+        text = option(
+            1, "list-filter", "Text size", "Adjust text in forms, menus, tables and charts on this device."
+        )
+        self.text_size = combo(text, tuple(TEXT_SIZES), app.pref["text_size"], app.resize_text)
+        self.text_size.grid(row=0, column=2, rowspan=2, padx=20)
         security = option(
-            1,
+            2,
             "lock-keyhole",
             "Session lock",
             "Lock this workstation before stepping away. Sign in again to resume.",
@@ -39,7 +44,7 @@ class Settings(c.CTkScrollableFrame):
         )
         if app.clinic.admin:
             slot = option(
-                2,
+                3,
                 "clock-3",
                 "Appointment duration",
                 "Minutes per new booking. Existing bookings keep their saved duration.",
@@ -56,7 +61,7 @@ class Settings(c.CTkScrollableFrame):
                 set_duration,
             ).grid(row=0, column=2, rowspan=2, padx=20)
             backup = option(
-                3,
+                4,
                 "database-backup",
                 "Back up database",
                 "Includes confidential information. Choose a protected folder and a new filename.",

@@ -95,17 +95,18 @@ class Records(c.CTkFrame):
         toolbar = frame(self)
         toolbar.grid(row=0, column=0, padx=18, pady=18, sticky="ew")
         toolbar.grid_columnconfigure(0, weight=1)
-        self.search = entry(toolbar, "Search " + NAV[table][0].lower() + "…", width=140)
+        prompt = "Search…" if table == "patients" else "Search " + NAV[table][0].lower() + "…"
+        self.search = entry(toolbar, prompt, width=140)
         self.search.grid(row=0, column=0, sticky="ew")
         self.search.bind("<KeyRelease>", self.filter)
         self.search.bind("<Return>", self.filter)
         self.filters = []
         if table == "patients":
-            self.gender = combo(toolbar, ("All genders",) + GENDERS, command=self.filter, width=131)
+            self.gender = combo(toolbar, ("All genders",) + GENDERS, command=self.filter, width=142)
             self.gender.grid(row=0, column=1, padx=(8, 0))
             self.filters.append(self.gender)
         if table in FILTERS:
-            self.status = combo(toolbar, ("All statuses",) + FILTERS[table], command=self.filter, width=141)
+            self.status = combo(toolbar, ("All statuses",) + FILTERS[table], command=self.filter, width=158)
             self.status.grid(row=0, column=2, padx=(8, 0))
             self.filters.append(self.status)
         button(toolbar, "", self.show_all, "refresh-cw", "outline", height=40, width=40).grid(

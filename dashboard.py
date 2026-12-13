@@ -2,7 +2,7 @@
 
 import customtkinter as c
 
-from ui import CARD, INK, LINE, MUTED, Grid, button, color, frame, icon, label
+from ui import CARD, INK, LINE, MUTED, Grid, button, color, frame, icon, label, pixels
 
 
 def chart(parent, values, names, bar=False):
@@ -15,6 +15,7 @@ def chart(parent, values, names, bar=False):
         parent.graph.figure.clear()
     fig = Figure(figsize=(2, 1.6), dpi=100, facecolor=color(CARD))
     total = sum(values)
+    unit = pixels(12) * parent._get_widget_scaling() * 72 / fig.dpi
     if bar:
         ax = fig.add_axes([0.11, 0.17, 0.85, 0.74], facecolor=color(CARD))
         ax.set_axisbelow(True)
@@ -22,8 +23,8 @@ def chart(parent, values, names, bar=False):
         ax.grid(axis="y", color=color(LINE))
         bars = ax.bar(names, values, width=0.58, color=["#0D9488"] * 5 + ["#91ADBC"])
         ax.set_ylim(0, max(1, max(values) * 1.25))
-        ax.bar_label(bars, padding=4, color=color(INK), fontsize=9)
-        ax.tick_params(length=0, labelsize=8, pad=9, colors=color(MUTED))
+        ax.bar_label(bars, padding=4, color=color(INK), fontsize=unit)
+        ax.tick_params(length=0, labelsize=unit * 0.88, pad=9, colors=color(MUTED))
         for side in ax.spines.values():
             side.set_visible(False)
     else:
@@ -36,21 +37,32 @@ def chart(parent, values, names, bar=False):
             colors=colors if total else [color(LINE)],
             wedgeprops={"width": 0.28, "edgecolor": color(CARD)},
         )
-        ax.text(0, 0.08, f"{total:,}", ha="center", fontsize=16, weight="bold", color=color(INK))
-        ax.text(0, -0.20, "Patients", ha="center", fontsize=9, color=color(MUTED))
+        ax.text(0, 0.08, f"{total:,}", ha="center", fontsize=unit * 1.55, weight="bold", color=color(INK))
+        ax.text(0, -0.20, "Patients", ha="center", fontsize=unit, color=color(MUTED))
         visible = [i for i, v in enumerate(values) if v or i < 2]
-        for pos, i in enumerate(visible):
-            y = 0.5 + 0.082 * (len(visible) - 1) - 0.164 * pos
-            fig.text(0.595, y, "●", fontsize=11, va="center", color=colors[i])
-            fig.text(
-                0.66,
-                y,
-                f"{names[i]}  {values[i] / (total or 1):.1%}",
-                fontsize=9,
-                va="center",
-                color=color(INK),
+        legend = [
+            (
+                fig.text(0, 0, "●", fontsize=unit, va="center", color=colors[i]),
+                fig.text(0, 0, "", fontsize=unit, va="center", color=color(INK)),
             )
+            for i in visible
+        ]
+
+        def layout_legend(event):
+            # Stack each percentage under its label in narrow windows.
+            em = unit * fig.dpi / 72
+            narrow = event.width < 26 * em
+            step = max(0.16, (2.85 if narrow else 1.65) * em / event.height)
+            for pos, (i, (dot, caption)) in enumerate(zip(visible, legend)):
+                y = 0.5 + ((len(visible) - 1) / 2 - pos) * step
+                dot.set_position((0.57, y))
+                caption.set_position((0.57 + 1.25 * em / event.width, y))
+                separator = "\n" if narrow else "  "
+                caption.set_text(f"{names[i]}{separator}{values[i] / (total or 1):.1%}")
+
     parent.graph = FigureCanvasTkAgg(fig, master=parent)
+    if not bar:
+        parent.graph.mpl_connect("resize_event", layout_legend)
     parent.graph.get_tk_widget().grid(row=1, column=0, sticky="nsew", padx=10, pady=(0, 13))
     parent.graph.draw()
 
@@ -93,7 +105,15 @@ class DashboardPage(c.CTkFrame):
                 height=56,
             )
             symbol.grid(row=0, column=0, rowspan=2, padx=(13, 10), pady=17)
-            label(box, name, 13, True, INK).grid(row=0, column=1, sticky="sw", pady=(13, 0))
+            caption = label(box, name, 13, True, INK, justify="left", wraplength=160)
+            caption.grid(row=0, column=1, sticky="sw", pady=(13, 0))
+
+            def fit_caption(event, target=caption):
+                available = max(115, int(event.width / self._get_widget_scaling()) - 92)
+                if target.cget("wraplength") != available:
+                    target.configure(wraplength=available)
+
+            box.bind("<Configure>", fit_caption)
             self.numbers[key] = label(box, "0", 27, True, INK, height=36)
             self.numbers[key].grid(row=1, column=1, sticky="nw", pady=(0, 13))
         lower = frame(self)

@@ -7,6 +7,7 @@
 | Component | Responsibility |
 | --- | --- |
 | main.py, login.py, ui.py, config.py | Startup, authentication views, shared styling, charts' colors, calendar, modal dialogs, sortable Treeviews and navigation |
+| auth_artwork.py | Proportional photo cropping and resolution-aware drawing of the authentication screen decoration |
 | auth.py, users.py | Original account service, enrollment, sign-in, session validation and administrator-controlled resets |
 | validation.py, patients.py | Unicode normalization, dates, completed age, phone normalization, duplicate tickets and registration |
 | operations.py, reporting.py | Original patient service interface, inclusive reports, SQL aggregation and atomic UTF-8 CSV export |

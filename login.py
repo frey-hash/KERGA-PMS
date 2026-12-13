@@ -2,6 +2,7 @@
 
 import customtkinter as ctk
 
+from auth_artwork import backdrop
 from config import ASSETS, SLOGAN
 from ui import (
     ACCENT,
@@ -13,6 +14,7 @@ from ui import (
     TEAL,
     art,
     button,
+    dark,
     entry,
     font,
     frame,
@@ -25,12 +27,10 @@ from ui import (
 def identity(parent, large=False):
     brand = frame(parent)
     w = 131 if large else 91
-    mark = ctk.CTkImage(
-        loaded_image(ASSETS / "logo-light.png"),
-        loaded_image(ASSETS / "logo-dark.png"),
-        size=(w, int(w * 0.86)),
-    )
-    label(brand, image=mark).grid(row=0, column=0, rowspan=2, padx=(0, 10))
+    mark = ctk.CTkImage(loaded_image(ASSETS / "logo-light.png"), size=(w, int(w * 0.86)))
+    mark_box = frame(brand, "white" if dark() else "transparent", radius=16)
+    mark_box.grid(row=0, column=0, rowspan=2, padx=(0, 10))
+    label(mark_box, image=mark).grid(row=0, column=0, padx=5 if dark() else 0, pady=5 if dark() else 0)
     label(brand, "KERGA", 54 if large else 44, True, INK, height=60 if large else 48).grid(
         row=0, column=1, sticky="sw"
     )
@@ -76,34 +76,28 @@ class LoginPage(ctk.CTkFrame):
     def __init__(self, parent, app, *, setup=False, locked=None):
         super().__init__(parent, fg_color=CARD, corner_radius=0)
         self.app, self.setup, self.locked = app, setup, locked
-        self.grid_columnconfigure(0, weight=36, uniform="auth")
-        self.grid_columnconfigure(1, weight=64, uniform="auth")
-        self.grid_rowconfigure(0, weight=1)
-        side = frame(self, CARD)
-        side.grid(row=0, column=0, sticky="nsew")
-        self.scene = ctk.CTkImage(loaded_image(ASSETS / "hospital.png"), size=(370, 640))
-        label(side, image=self.scene).place(x=0, y=0)
-        right = frame(self, CARD)
-        right.grid(row=0, column=1, sticky="nsew")
-        self.wave = ctk.CTkImage(loaded_image(ASSETS / "login-wave.png"), size=(700, 100))
-        label(right, image=self.wave).place(relx=1, rely=1, anchor="se")
-
-        def resize(e, left):
-            s = self._get_widget_scaling()
-            if left:
-                self.scene.configure(size=(round(e.width / s) + 1, round(e.height / s) + 1))
-            else:
-                self.wave.configure(size=(round(e.width / s) + 1, round(e.height / s * 0.225)))
-
-        side.bind("<Configure>", lambda e: resize(e, True))
-        right.bind("<Configure>", lambda e: resize(e, False))
-        form = frame(right)
-        form.place(relx=0.485, rely=0.48 if setup else 0.455, anchor="center")
-        form.grid_columnconfigure(0, minsize=425, weight=1)
+        self.background = label(self, "", anchor="center")
+        self.background.place(relwidth=1, relheight=1)
+        self.redraw_job = None
+        self.rendered_size = None
+        self.bind("<Configure>", self.request_art)
+        self.form = form = frame(self)
+        self.anchor_y = 0.467 if setup else 0.455
+        form.place(relx=0.695, rely=self.anchor_y, anchor="center")
+        if setup:
+            form.bind("<Configure>", self.request_art)
+        form.grid_columnconfigure(0, weight=1)
+        frame(form, width=442, height=1).grid(row=10, column=0)
         identity(form).grid(row=0, column=0, pady=(0, 12 if setup else 23))
         title = "Administrator Setup" if setup else "Session Locked" if locked else "Sign In to Your Account"
         label(
-            form, "  " + title, 20, True, INK, image=icon("lock-keyhole", "accent", 23), compound="left"
+            form,
+            "  " + title,
+            20,
+            True,
+            INK,
+            image=icon("shield-check" if setup else "lock-keyhole", "accent", 24),
+            compound="left",
         ).grid(row=1, column=0, pady=(0, 9))
         self.full_name, self.confirmation = None, None
         if setup:
@@ -117,7 +111,7 @@ class LoginPage(ctk.CTkFrame):
         if setup:
             self.confirmation = self._field(form, 5, "Confirm password", "shield-check", True)
             self.strength = label(form, "Use at least 12 characters", 12, fg=MUTED)
-            self.strength.grid(row=6, column=0, sticky="w", pady=(3, 0))
+            self.strength.grid(row=6, column=0, sticky="w", pady=(0, 0))
             self.password.bind("<KeyRelease>", self.update_strength)
         elif not locked:
             self.remember = ctk.CTkCheckBox(
@@ -137,7 +131,7 @@ class LoginPage(ctk.CTkFrame):
             if app.pref.get("username"):
                 self.remember.select()
         self.error = label(form, "", 12, True, RED, wraplength=417, justify="left")
-        self.error.grid(row=7, column=0, sticky="w", pady=(3, 4))
+        self.error.grid(row=7, column=0, sticky="w", pady=(1, 5))
         self.submit = button(
             form,
             "Create Administrator Account" if setup else "Unlock" if locked else "Sign In",
@@ -146,6 +140,7 @@ class LoginPage(ctk.CTkFrame):
             height=46,
             size=15,
         )
+        self.submit.configure(corner_radius=22)
         self.submit.grid(row=8, column=0, sticky="ew")
         self.submit._canvas.configure(takefocus=True)
         self.submit.bind("<Return>", self._submit)
@@ -155,16 +150,50 @@ class LoginPage(ctk.CTkFrame):
         if locked:
             button(form, "Switch account", app.logout, kind="quiet").grid(row=9, column=0, pady=5)
         else:
-            label(form, SLOGAN, 12, fg=MUTED).grid(row=9, column=0, pady=(10, 0))
+            label(form, SLOGAN, 12, fg=ACCENT).grid(row=9, column=0, pady=(9, 0))
         initial = self.full_name or (self.password if self.username.get() else self.username)
         self.app.after(80, lambda: initial.focus_set() if initial.winfo_exists() else None)
 
+    def request_art(self, event):
+        # Dragging a window should not retain a full-screen bitmap for every size.
+        if self.redraw_job is not None:
+            self.after_cancel(self.redraw_job)
+        self.redraw_job = (
+            self.after(55, self.draw_art) if self.rendered_size else self.after_idle(self.draw_art)
+        )
+
+    def draw_art(self):
+        self.redraw_job = None
+        width, height = self.winfo_width(), self.winfo_height()
+        clearance = (
+            round(height * (1 - self.anchor_y) - self.form.winfo_reqheight() / 2) if self.setup else None
+        )
+        key = (width, height, dark(), clearance)
+        if width < 100 or height < 100 or key == self.rendered_size:
+            return
+        self.rendered_size = key
+        scale = self._get_widget_scaling()
+        picture = backdrop(width, height, dark(), clearance)
+        self.scene = ctk.CTkImage(picture, size=(width / scale, height / scale))
+        self.background.configure(image=self.scene)
+        portion = min(0.405, 0.82 * height / width)
+        self.form.place_configure(relx=0.49 + portion / 2)
+
+    def destroy(self):
+        if self.redraw_job is not None:
+            self.after_cancel(self.redraw_job)
+        super().destroy()
+
     def _field(self, parent, row, name, ico, secret=False):
-        box = frame(parent, CARD, 10, 1)
-        box.grid(row=row, column=0, sticky="ew", pady=6)
+        group = frame(parent)
+        group.grid(row=row, column=0, sticky="ew", pady=(4, 4))
+        group.grid_columnconfigure(0, weight=1)
+        label(group, name, 12, True, INK, height=18).grid(row=0, column=0, sticky="w", pady=(0, 3))
+        box = frame(group, CARD, 10, 1)
+        box.grid(row=1, column=0, sticky="ew")
         box.grid_columnconfigure(1, weight=1)
         label(box, image=icon(ico, "adaptive", 19)).grid(row=0, column=0, padx=(15, 5))
-        field = entry(box, name, height=41, show="•" if secret else "")
+        field = entry(box, "", height=36 if self.setup else 42, show="•" if secret else "")
         field.configure(border_width=0)
         field.grid(row=0, column=1, sticky="ew", pady=3, padx=(0, 5))
         field.bind("<Return>", self._submit)

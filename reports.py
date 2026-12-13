@@ -17,22 +17,22 @@ class ReportsPage(c.CTkFrame):
         self.grid_rowconfigure(2, weight=1)
         form = frame(self, CARD, 14, 1)
         form.grid(row=0, column=0, sticky="ew", pady=(0, 12))
-        form.grid_columnconfigure(5, weight=1)
+        form.grid_columnconfigure(6, weight=1)
         self.dates = []
         for i, name in enumerate(["From date", "To date"]):
-            field = entry(form, name, width=137)
-            field.grid(row=0, column=i * 2, padx=(14, 4), pady=16)
+            field = entry(form, name, width=130)
+            field.grid(row=0, column=i * 2, padx=(10, 4), pady=16)
             button(
                 form, "", lambda e=field: calendar_picker(self, e), "calendar-days", "soft", height=40
             ).grid(row=0, column=i * 2 + 1)
             self.dates.append(field)
-        button(form, "Apply", self.refresh, width=86).grid(row=0, column=4, padx=(12, 0))
+        button(form, "Apply", self.refresh, width=76).grid(row=0, column=4, padx=(10, 0))
         button(form, "All dates", self.clear, kind="quiet").grid(row=0, column=5, sticky="w", padx=4)
         if app.clinic.admin:
             button(form, "Export CSV", self.export, "download", "outline", width=130).grid(
-                row=0, column=6, padx=14
+                row=0, column=7, padx=(2, 10)
             )
-        self.metrics = label(self, "", 15, True, INK)
+        self.metrics = label(self, "", 14, True, INK, wraplength=690, justify="left")
         self.metrics.grid(row=1, column=0, sticky="w", pady=(4, 14), padx=3)
         pane = frame(self)
         pane.grid(row=2, column=0, sticky="nsew")
@@ -63,7 +63,7 @@ class ReportsPage(c.CTkFrame):
     def refresh(self):
         stats, rows = self.app.reports.statistics(*(e.get() for e in self.dates))
         self.metrics.configure(
-            text="      ".join(
+            text="    ".join(
                 f"{name.title()}   {stats[name]:,}"
                 for name in ("total", "active", "inactive", "male", "female", "other")
             )

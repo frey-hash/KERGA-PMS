@@ -26,7 +26,7 @@ LINE = ("#D7E4E8", "#315061")
 ACCENT = ("#087E75", "#67DECB")
 RED = ("#B73549", "#FF8994")
 BLUE = "#2868B6"
-FACE = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
+FACE = "Segoe UI" if sys.platform == "win32" else "Liberation Sans"
 
 
 def loaded_image(path):
@@ -42,8 +42,26 @@ def color(pair):
     return pair[int(dark())] if isinstance(pair, tuple) else pair
 
 
+TEXT_SIZES = {"Compact": 14, "Standard": 16, "Large": 18}
+_text_size = "Standard"
+
+
+def set_text_size(value):
+    global _text_size
+    _text_size = value if isinstance(value, str) and value in TEXT_SIZES else "Standard"
+    return _text_size
+
+
+def pixels(size=13):
+    """Logical sizes, before the operating system's DPI scale is applied."""
+    increase = TEXT_SIZES[_text_size] - 13
+    if size < 11:
+        return size + min(increase, 2)
+    return size + increase
+
+
 def font(size=13, bold=False):
-    return c.CTkFont(family=FACE, size=size, weight="bold" if bold else "normal")
+    return c.CTkFont(family=FACE, size=pixels(size), weight="bold" if bold else "normal")
 
 
 @lru_cache(maxsize=240)
@@ -96,7 +114,7 @@ def button(parent, text, command, ico=None, kind="primary", **kw):
         parent,
         text=text,
         command=command,
-        font=font(kw.pop("size", 13), kw.pop("bold", True)),
+        font=font(kw.pop("size", 13 if kind in ("nav", "selected") else 12), kw.pop("bold", True)),
         image=icon(ico, "white" if ico == "panel-left" else tint, kw.pop("pixels", 17)) if ico else None,
         fg_color=base,
         hover_color=hover,
@@ -225,7 +243,7 @@ def calendar_picker(parent, target):
         current = iso(target.get())
     except Invalid:
         current = date.today()
-    win = Modal(parent, "Choose date", 365, 392)
+    win = Modal(parent, "Choose date", 390, 421)
     controls = frame(win)
     controls.grid(row=0, column=0, pady=(19, 10))
     days = frame(win)
@@ -267,7 +285,7 @@ def calendar_picker(parent, target):
 
     months = list(calendar.month_name)[1:]
     years = [str(y) for y in range(date.today().year + 10, date.today().year - 132, -1)]
-    month = combo(controls, months, months[current.month - 1], render, 136)
+    month = combo(controls, months, months[current.month - 1], render, 155)
     year = combo(controls, years, str(current.year), render, 95)
     button(controls, "", lambda: move(-1), "chevron-left", "quiet").grid(row=0, column=0)
     month.grid(row=0, column=1, padx=6)
@@ -280,6 +298,7 @@ def calendar_picker(parent, target):
 
 
 def style_tree(root):
+    scale = root._get_window_scaling()
     style = ttk.Style(root)
     style.theme_use("clam")
     style.configure(
@@ -287,18 +306,18 @@ def style_tree(root):
         background=color(CARD),
         fieldbackground=color(CARD),
         foreground=color(TEXT),
-        rowheight=39,
+        rowheight=round((28 + pixels()) * scale),
         borderwidth=0,
-        font=(FACE, -13),
+        font=(FACE, -round(pixels() * scale)),
     )
     style.layout("Treeview", [("Treeview.treearea", {"sticky": "nswe"})])
     style.configure(
         "Treeview.Heading",
-        font=(FACE, -12, "bold"),
+        font=(FACE, -round(pixels(12) * scale), "bold"),
         background=color(BG),
         foreground=color(MUTED),
         relief="flat",
-        padding=(9, 10),
+        padding=(round(9 * scale), round(11 * scale)),
     )
     style.layout(
         "Treeview.Heading",
@@ -335,6 +354,7 @@ class Grid(c.CTkFrame):
         self.sort_key = None
         for k, title, width in columns:
             t.heading(k, text=title, anchor="w", command=lambda k=k: self.sort(k))
+            width = round(width * self._get_widget_scaling() * max(1, pixels() / 15))
             t.column(k, minwidth=width, width=width, anchor="w")
         t.grid(row=0, column=0, sticky="nsew")
         self.y = c.CTkScrollbar(self, command=t.yview, width=12)
