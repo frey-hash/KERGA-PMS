@@ -1,26 +1,26 @@
 """Shared service layer used by GUI and tests. No widget has to execute SQL."""
 
-import sqlite3
-from datetime import date
-
 import validation as v
+from analytics import Analytics
 from appointments import Calendar
 from config import PREFIX
-from database import check_version, get, log, now, store
+from database import check_version, log
+from encounters import Encounters
 from patients import Patients
+from recovery import Recovery
 
 READS = {
     "patients": """SELECT p.*,coalesce(s.full_name,'Unknown') registrar
                    FROM patients p LEFT JOIN users s ON s.user_id=p.registered_by ORDER BY p.rowid DESC""",
-    "doctors": "SELECT * FROM doctors ORDER BY name",
-    "appointments": """SELECT a.*,p.name patient,d.name doctor FROM appointments a
+    "doctors": "SELECT d.*,coalesce(u.full_name,'Unknown') registrar FROM doctors d LEFT JOIN users u ON d.registered_by=u.user_id ORDER BY name",
+    "appointments": """SELECT a.*,p.name patient,d.name doctor,d.specialty,d.availability,u.full_name creator FROM appointments a LEFT JOIN users u ON u.user_id=a.created_by
         JOIN patients p ON p.id=a.patient_id JOIN doctors d ON d.id=a.doctor_id""",
-    "medical": """SELECT a.*,p.name patient,d.name doctor FROM medical a
+    "medical": """SELECT a.*,p.name patient,d.name doctor,u.full_name creator FROM medical a LEFT JOIN users u ON u.user_id=a.created_by
         JOIN patients p ON p.id=a.patient_id JOIN doctors d ON d.id=a.doctor_id""",
-    "bills": "SELECT a.*,p.name patient FROM bills a JOIN patients p ON p.id=a.patient_id",
+    "bills": "SELECT a.*,p.name patient,u.full_name creator FROM bills a LEFT JOIN users u ON u.user_id=a.created_by JOIN patients p ON p.id=a.patient_id",
     "staff": """SELECT user_id id,full_name name,username,role,account_status status,
                 created_at created FROM users ORDER BY full_name""",
-    "logs": "SELECT * FROM logs ORDER BY id DESC",
+    "logs": "SELECT l.*,coalesce(u.username,'System / unknown') username FROM logs l LEFT JOIN users u ON l.actor=u.user_id ORDER BY id DESC",
 }
 ORDER = {"appointments": "starts", "medical": "visit DESC", "bills": "billed DESC"}
 
@@ -38,9 +38,16 @@ def display_data(table, row):
     if table == "appointments":
         r.update(date=r["starts"][:10], time=r["starts"][11:16])
     if table == "bills":
+        if r["cancelled"]:
+            r["status"] = "Cancelled"
+        elif r["paid"] == r["total"]:
+            r["status"] = "Paid"
+        elif r["paid"] > 0:
+            r["status"] = "Partially Paid"
+        else:
+            r["status"] = "Unpaid"
         r.update(
-            status="Paid" if r["paid"] == r["total"] else "Partial" if r["paid"] else "Unpaid",
-            balance=v.money(r["total"] - r["paid"]),
+            balance="0.00" if r["cancelled"] else v.money(r["total"] - r["paid"]),
             total=v.money(r["total"]),
             paid=v.money(r["paid"]),
         )
@@ -67,13 +74,16 @@ def matches(row, query):
     )
 
 
-class Clinic(Patients, Calendar):
-    def logout(self):
+class Clinic(Patients, Calendar, Encounters, Recovery, Analytics):
+    """One signed-in service. Each parent groups a related set of operations."""
+
+    def logout(self, action="Signed out"):
         with self.database.transaction(True) as db:
-            log(db, self.actor, "Signed out")
+            log(db, self.actor, action)
         self.auth.logout()
 
     def rows(self, table, patient_id=None):
+        """Read a permitted list, optionally for just one patient, as dictionaries."""
         sql = READS[table]
         params = ()
         if patient_id is not None:
@@ -95,85 +105,13 @@ class Clinic(Patients, Calendar):
         raise v.Invalid("Record no longer available. Refresh the list.")
 
     def delete(self, table, records):
+        """A failed link or version check rolls back the entire selection."""
         if table not in PREFIX or table == "staff" or not records:
             raise v.Invalid("Select records first.")
         with self.access(table, True, admin_only=True) as db:
             for item in records:
                 old = check_version(db, table, item)
+                if table == "bills" and old["paid"]:
+                    raise v.Invalid("Bills with payments must be retained.")
                 db.execute(f"DELETE FROM {table} WHERE id=?", (old["id"],))
                 log(db, self.actor, "Deleted · " + table, old["id"])
-
-    def _save_link(self, table, values, original):
-        if table not in ("medical", "bills"):
-            raise v.Invalid("Invalid linked record type.")
-        with self.access(table, True) as db:
-            old = check_version(db, table, original)
-            get(db, "patients", values["patient_id"])
-            if table == "medical":
-                get(db, "doctors", values["doctor_id"])
-            where = " AND ".join(k + "=?" for k in values)
-            if db.execute(
-                f"SELECT id FROM {table} WHERE {where} AND id<>?",
-                (*values.values(), old["id"] if old else ""),
-            ).fetchone():
-                raise v.Invalid("This entry already exists.")
-            values.update(updated=now())
-            if not old:
-                values.update(created=now(), created_by=self.actor)
-            code = store(db, table, values, old)
-            log(db, self.actor, ("Updated · " if old else "Created · ") + table, code)
-        return code
-
-    def save_medical(self, data, original=None):
-        visit = v.iso(data.get("visit"), "Visit date")
-        if visit > date.today():
-            raise v.Invalid("A visit cannot be in the future.")
-        return self._save_link(
-            "medical",
-            dict(
-                patient_id=data.get("patient_id"),
-                doctor_id=data.get("doctor_id"),
-                visit=visit.isoformat(),
-                diagnosis=v.field(data.get("diagnosis"), "Diagnosis", 500),
-                treatment=v.field(data.get("treatment"), "Treatment", 1000),
-                notes=v.field(data.get("notes"), "Notes", 2000, False),
-            ),
-            original,
-        )
-
-    def save_bill(self, data, original=None):
-        amount = v.cents(data.get("total"))
-        paid = v.cents(data.get("paid"))
-        if not amount or paid > amount:
-            raise v.Invalid("Enter a positive total and a payment no greater than the bill.")
-        billed = v.iso(data.get("billed"), "Billing date")
-        if billed > date.today():
-            raise v.Invalid("Billing date cannot be in the future.")
-        return self._save_link(
-            "bills",
-            dict(
-                patient_id=data.get("patient_id"),
-                service=v.field(data.get("service"), "Service"),
-                billed=billed.isoformat(),
-                total=amount,
-                paid=paid,
-            ),
-            original,
-        )
-
-    def backup(self, destination):
-        """Use SQLite's snapshot API. Never overwrite an existing backup."""
-        from pathlib import Path
-
-        with self.access("settings", admin_only=True) as db:
-            with Path(destination).open("xb"):
-                pass
-            target = sqlite3.connect(destination)
-            try:
-                db.backup(target)
-                if target.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise v.Invalid("Backup integrity check failed.")
-            finally:
-                target.close()
-        with self.access("settings", True) as db:
-            log(db, self.actor, "Database backed up")

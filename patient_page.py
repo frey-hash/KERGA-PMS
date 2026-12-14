@@ -5,7 +5,7 @@ import customtkinter as c
 from config import NAV
 from records import COLUMNS
 from registration import edit_dialog
-from ui import ACCENT, CARD, INK, MUTED, SOFT, Grid, Modal, button, font, frame, label
+from ui import ACCENT, BG, CARD, INK, MUTED, SOFT, Grid, Modal, button, font, frame, label
 
 
 def info(parent, fields):
@@ -13,9 +13,9 @@ def info(parent, fields):
     panel.grid(row=0, column=0, sticky="nsew")
     panel.grid_columnconfigure((0, 1), weight=1, uniform="pair")
     for i, (name, value) in enumerate(fields):
-        box = frame(panel)
-        box.grid(row=i // 2, column=i % 2, sticky="nw", padx=12, pady=6)
-        label(box, name, 12, fg=MUTED).grid(row=0, column=0, sticky="w")
+        box = frame(panel, BG, 10)
+        box.grid(row=i // 2, column=i % 2, sticky="nsew", padx=7, pady=4)
+        label(box, name, 12, fg=MUTED).grid(row=0, column=0, sticky="w", padx=15, pady=(7, 1))
         label(
             box,
             str(value if value not in (None, "") else "Unknown"),
@@ -24,7 +24,7 @@ def info(parent, fields):
             INK,
             wraplength=335,
             justify="left",
-        ).grid(row=1, column=0, sticky="w")
+        ).grid(row=1, column=0, sticky="w", padx=15, pady=(0, 8))
 
 
 def record_view(parent, app, table, row):
@@ -48,11 +48,17 @@ def record_view(parent, app, table, row):
     info(pane, fields)
     footer = frame(win)
     footer.grid(row=2, column=0, padx=24, pady=20, sticky="e")
+    if table == "bills":
+        from billing import receipt
+
+        button(footer, "Receipt", lambda: receipt(win, app, row["id"]), kind="soft").grid(
+            row=0, column=2, padx=10
+        )
     if row.get("patient_id"):
         button(
             footer,
             "Open Patient",
-            lambda: details(win, app, row["patient_id"], readonly=True),
+            lambda: details(win, app, row["patient_id"]),
             "users",
             "soft",
             width=153,
@@ -69,7 +75,9 @@ def details(parent, app, code, readonly=False):
     header.grid_columnconfigure(0, weight=1)
     heading = label(header, "", 21, True, INK, wraplength=630, justify="left")
     heading.grid(row=0, column=0, sticky="w")
-    badge = label(header, "", 13, True, ACCENT)
+    badge = label(
+        header, "", 13, True, ACCENT, fg_color=SOFT, corner_radius=16, height=33, width=106, anchor="center"
+    )
     badge.grid(row=0, column=1)
     tabs = c.CTkTabview(
         win,

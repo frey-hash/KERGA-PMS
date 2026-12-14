@@ -12,6 +12,7 @@ from config import ADMIN, PASSWORD_ITERATIONS, RECEPTIONIST, STATUSES
 from database import log
 from validation import ValidationError, normalize_username, required, validate_account, validate_password
 
+LOGIN_ERROR = "Sign-in failed. Check credentials or wait one minute after repeated attempts."
 PUBLIC_FIELDS = "user_id, full_name, username, role, account_status, created_at"
 
 
@@ -64,6 +65,10 @@ class AuthService:
                 raise AccessDenied("Administrator setup has already been completed.")
             code = self._insert_user(connection, full_name, username, credentials, ADMIN)
             log(connection, code, "Administrator created", code)
+            if self.database.is_demo:
+                from samples import seed
+
+                seed(connection, code)
             return code
 
     def login(self, username, password):
@@ -75,29 +80,60 @@ class AuthService:
         if row is None:
             # Do comparable work when a username is unknown.
             password_digest(password, b"\0" * 32, PASSWORD_ITERATIONS)
-            raise AuthenticationError("The username or password is incorrect.")
+            with self.database.transaction(write=True) as db:
+                log(db, 0, "Sign-in failed", result="Failure")
+            raise AuthenticationError(LOGIN_ERROR)
         candidate = password_digest(password, bytes.fromhex(row["password_salt"]), row["password_iterations"])
         valid = hmac.compare_digest(candidate, bytes.fromhex(row["password_hash"]))
         with self.database.transaction(write=True) as db:
             current = db.execute("SELECT * FROM users WHERE user_id=?", (row["user_id"],)).fetchone()
             if not current or current["auth_version"] != row["auth_version"]:
-                raise AuthenticationError("Account changed. Sign in again.")
+                raise AuthenticationError(LOGIN_ERROR)
             if current["retry_after"] > time.time():
-                raise AuthenticationError("Too many attempts. Try again in one minute.")
+                valid = False
             if valid and current["account_status"] == "Active":
                 db.execute("UPDATE users SET failures=0,retry_after=0 WHERE user_id=?", (row["user_id"],))
-                self._user_id = current["user_id"]
-                self._version = current["auth_version"]
-                log(db, self._user_id, "Signed in")
-                return User(**{field: current[field] for field in User.__dataclass_fields__})
-            failures = current["failures"] + 1
-            retry = int(time.time()) + 60 if failures >= 5 else 0
-            db.execute(
-                "UPDATE users SET failures=?, retry_after=? WHERE user_id=?",
-                (0 if retry else failures, retry, row["user_id"]),
-            )
-            log(db, row["user_id"], "Sign-in failed")
-        raise AuthenticationError("Check your credentials or contact an administrator.")
+                log(db, current["user_id"], "Signed in")
+                signed_in = True
+            else:
+                signed_in = False
+                failures = current["failures"] + 1
+                retry = max(current["retry_after"], int(time.time()) + 60 if failures >= 5 else 0)
+                db.execute(
+                    "UPDATE users SET failures=?, retry_after=? WHERE user_id=?",
+                    (0 if retry else failures, retry, row["user_id"]),
+                )
+                log(db, row["user_id"], "Sign-in failed", result="Failure")
+        if signed_in:
+            # Only expose a session after the login audit transaction commits.
+            self._user_id = current["user_id"]
+            self._version = current["auth_version"]
+            return User(**{field: current[field] for field in User.__dataclass_fields__})
+        raise AuthenticationError(LOGIN_ERROR)
+
+    def check_password(self, db, password):
+        user = self.require_user(db)
+        row = db.execute("SELECT * FROM users WHERE user_id=?", (user.user_id,)).fetchone()
+        digest = password_digest(password, bytes.fromhex(row["password_salt"]), row["password_iterations"])
+        if not hmac.compare_digest(digest, bytes.fromhex(row["password_hash"])):
+            raise ValidationError("The current password is incorrect.")
+
+    def change_password(self, current, password, confirmation):
+        with self.database.transaction(True) as db:
+            self.check_password(db, current)
+            validate_password(password, confirmation)
+            self._reset(db, self._user_id, password)
+        self.logout()
+
+    def session_key(self):
+        return self._user_id, self._version
+
+    def still_active(self, key):
+        with self.database.transaction() as db:
+            row = db.execute(
+                "SELECT 1 FROM users WHERE user_id=? AND auth_version=? AND account_status='Active'", key
+            ).fetchone()
+            return bool(row)
 
     def logout(self):
         self._user_id = None

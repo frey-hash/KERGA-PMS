@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 ASSETS = ROOT / "assets"
 BLOOD = ("Unknown",) + BLOOD_GROUPS[:-1]
 PATIENT_STATUS = STATUSES
-AVAILABILITY = ("Available", "Unavailable", "Inactive")
+AVAILABILITY = ("Available", "Unavailable", "On Leave")
 APPOINTMENT_STATUS = ("Scheduled", "Confirmed", "Completed", "Cancelled", "No-show")
 ACTIVE = APPOINTMENT_STATUS[:2]
 PREFIX = dict(patients="KRG", doctors="DOC", appointments="APT", medical="MED", bills="BIL")
@@ -52,3 +52,46 @@ RECEPTION_PAGES = {
     "settings",
 }
 RECEPTION_WRITE = {"patients", "appointments", "bills"}
+
+VERSION = "2.0"
+TIMEOUTS = ("1", "5", "10", "15", "30")
+SPECIALTIES = (
+    "General Practice",
+    "Internal Medicine",
+    "Pediatrics",
+    "Surgery",
+    "Obstetrics and Gynecology",
+    "Dermatology",
+    "Cardiology",
+    "Dentistry",
+    "Ophthalmology",
+    "Other",
+)
+SERVICES = (
+    "Registration",
+    "Consultation",
+    "Laboratory Service",
+    "Medical Procedure",
+    "Medication",
+    "Follow-up Visit",
+    "Other",
+)
+METHODS = ("Cash", "Bank Transfer", "Mobile Payment", "Other")
+
+
+def demo_path():
+    return PROJECT_DIR / "data" / "kerga-demo.db"
+
+
+def default_path():
+    """Avoid silently choosing one database when two installations coexist."""
+    current = PROJECT_DIR / "data" / "kerga.db"
+    if LEGACY_PATH.exists() and current.exists():
+        from validation import Invalid
+
+        raise Invalid(
+            "Both carepoint.db and kerga.db exist. Back up both, then run main.py --database with your chosen file."
+        )
+    if LEGACY_PATH.exists():
+        return LEGACY_PATH
+    return current if current.exists() else demo_path()

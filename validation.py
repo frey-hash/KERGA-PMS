@@ -147,3 +147,20 @@ def cents(value):
 
 def money(n):
     return f"{n // 100}.{n % 100:02d}"
+
+
+class ActionReview(Invalid):
+    """Ask outside a write transaction. Recheck the exact records on retry."""
+
+    def __init__(self, message, ticket):
+        super().__init__(message)
+        self.ticket = ticket
+
+
+def narrative(value, label, required=True):
+    """Retain line breaks in clinical notes."""
+    text = str(value or "").strip()
+    field(text, label, 2000, required)
+    if len(text) > 2000:
+        raise Invalid(f"{label} is limited to 2000 characters.")
+    return text

@@ -46,7 +46,7 @@ def level(patient, other):
         return 4
     if same_name and (number or born):
         return 3
-    return 2 if number else 0
+    return 2 if number else 5
 
 
 def review_required(db, values, old):
@@ -63,6 +63,8 @@ def review_required(db, values, old):
     )
     for row in rows:
         rank = level(values, row)
+        if rank == 5:  # No meaningful match, so no confirmation is needed.
+            continue
         # Reassess changed identifiers without repeating a shared contact warning.
         if old and (
             all(old[k] == values[k] for k in ("phone", "name_key", "gender", "dob"))
@@ -76,6 +78,7 @@ def review_required(db, values, old):
 
 class Patients(Authorized):
     def save_patient(self, data, original=None, *, confirmed=None, reason="", explicit=None):
+        """Return the committed ID or raise a validation or review exception."""
         if explicit is not None:
             explicit = v.field(explicit, "Patient ID", 100)
         with self.access("patients", True) as db:

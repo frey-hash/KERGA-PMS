@@ -40,6 +40,9 @@ class DesktopTests(unittest.TestCase):
 
     @staticmethod
     def _set(field, value):
+        if hasattr(field, "set"):
+            field.set(value)
+            return
         field.delete(0, "end")
         field.insert(0, value)
 
@@ -80,6 +83,16 @@ class DesktopTests(unittest.TestCase):
         form.save_button.invoke()
         self.app.update()
         self.assertEqual(form.error.cget("text"), "")
+
+        if self.app.success_dialog and self.app.success_dialog.winfo_exists():
+            self.assertEqual(self.app.success_dialog.patient["name"], name)
+            self.acknowledge()
+
+    def acknowledge(self):
+        self.app.update()
+        self.assertIs(self.app.grab_current(), self.app.success_dialog)
+        self.app.success_dialog.done.invoke()
+        self.app.update()
 
     def test_setup_and_login_artwork_resizes_with_window(self):
         from auth_artwork import clinic_photo
@@ -218,7 +231,7 @@ class DesktopTests(unittest.TestCase):
         ):
             self._set(win.fields[k], value)
         win.primary.invoke()
-        self.app.update()
+        self.acknowledge()
         self.assertEqual(self.app.auth.list_users("frontdesk")[0].username, "frontdesk")
         self.app.page.tree.selection_set("1")
         win = self.app.page.edit()
@@ -250,7 +263,7 @@ class DesktopTests(unittest.TestCase):
         for k, v in dict(name="Saron Kebede", specialty="Pediatrics", phone="0919123456").items():
             self._set(doctor.form.fields[k], v)
         doctor.form.save_button.invoke()
-        self.app.update()
+        self.acknowledge()
         self.app.navigate("patients")
         self.app.page.tree.selection_set("0")
         details = self.app.page.view()
@@ -265,7 +278,7 @@ class DesktopTests(unittest.TestCase):
         booking.form.links["doctor_id"] = "DOC-000001"
         self._set(booking.form.fields["date"], str(date.today() + timedelta(days=1)))
         booking.form.save_button.invoke()
-        self.app.update()
+        self.acknowledge()
         self.assertEqual(self.app.page.gridview.data[0]["doctor"], "Saron Kebede")
         self.app.navigate("patients")
         self.app.page.tree.selection_set("0")
@@ -376,8 +389,160 @@ class DesktopTests(unittest.TestCase):
         win = self.app.page.add()
         self.app.update()
         win.form.links["patient_id"] = selection[0]["id"]
-        for k, value in dict(total="35.09", paid="10", service="Consultation").items():
+        for k, value in dict(total="35.09", paid="10", method="Cash", service="Consultation").items():
             self._set(win.form.fields[k], value)
         win.form.save_button.invoke()
-        self.app.update()
+        self.acknowledge()
         self.assertEqual(self.app.page.gridview.data[0]["balance"], "25.09")
+
+    def filled_form(self):
+        self.app.navigate("register")
+        form = self.app.page
+        for key, value in {
+            "name": "Hana Demo",
+            "phone": "0912456790",
+            "dob": "2000-01-25",
+            "address": "Wolkite",
+        }.items():
+            self._set(form.fields[key], value)
+        form.fields["gender"].set("Female")
+        return form
+
+    def test_registration_confirmation_and_double_click(self):
+        self.setup_admin()
+        self.app.geometry("1020x625+45+45")
+        self.app.update()
+        form = self.filled_form()
+        form.save_button.invoke()
+        form.save()
+        self.app.update()
+        win = self.app.success_dialog
+        self.assertIs(self.app.grab_current(), win)
+        self.assertIn("Registration Successful!", win.title())
+        self.assertEqual(win.patient["id"], "KRG-000001")
+        self.assertEqual(win.patient["name"], "Hana Demo")
+        self.assertEqual(len(self.app.clinic.rows("patients")), 1)
+        self.assertEqual(form.fields["name"].get(), "")
+        center = win.winfo_rootx() + win.winfo_width() / 2
+        self.assertAlmostEqual(center, self.app.winfo_rootx() + self.app.winfo_width() / 2, delta=5)
+        win.focus_force()
+        self.app.update()
+        win.event_generate("<Return>")
+        self.app.update()
+        self.assertIsNone(self.app.grab_current())
+
+    def test_registration_storage_failure_keeps_form(self):
+        import sqlite3
+
+        self.setup_admin()
+        form = self.filled_form()
+        with patch("patients.log", side_effect=sqlite3.OperationalError("test rollback")):
+            with self.assertRaises(sqlite3.OperationalError):
+                form.save()
+        self.assertEqual(self.app.clinic.rows("patients"), [])
+        self.assertIsNone(self.app.success_dialog)
+        self.assertEqual(form.fields["name"].get(), "Hana Demo")
+        self.assertEqual(form.save_button.cget("state"), "normal")
+
+    def test_idle_lock_closes_success_and_invalidates_after_reset(self):
+        from auth import authenticate
+
+        self.setup_admin()
+        other = authenticate(self.app.database, "owner", self.password)
+        self.filled_form().save()
+        self.app.update()
+        win = self.app.success_dialog
+        self.app.last_activity -= 305
+        self.app.tick()
+        self.app.update()
+        self.assertFalse(win.winfo_exists())
+        self.assertEqual(self.app.screen.locked, "owner")
+        self.app.navigate("patients")
+        self.assertIsNone(self.app.page)
+        new_password = self.password + "a"
+        other.auth.reset_password(other.actor, new_password, new_password)
+        self.app.sign_in("owner", new_password)
+        self.assertIsNone(self.app.user)
+        self.assertFalse(self.app.screen.locked)
+        self.assertIn("changed", self.app.screen.error.cget("text"))
+        from database import SessionExpired
+
+        self.assertRaises(SessionExpired, other.rows, "logs")
+        fresh = authenticate(self.app.database, "owner", new_password)
+        self.assertIn("Session invalidated", str(fresh.rows("logs")))
+
+    def test_payment_receipt_reports_and_dark_dashboard(self):
+        from database import Database
+
+        self.app.ready(Database(self.directory / "demo.db", demo=True))
+        self.setup_admin()
+        self.app.theme("Dark")
+        self.app.update()
+        for choice in ("Schedule", "Trends", "Billing & visits", "Patients"):
+            self.app.page.switch.set(choice)
+            self.app.page.change_panel(choice)
+            self.app.update()
+        self.app.navigate("bills")
+        page = self.app.page
+        index = next(i for i, r in enumerate(page.gridview.data) if r["status"] == "Partially Paid")
+        page.tree.selection_set(str(index))
+        balance = page.gridview.one()["balance"]
+        win = page.payment()
+        self._set(win.amount, balance)
+        win.method.set("Bank Transfer")
+        win.submit.invoke()
+        self.acknowledge()
+        self.assertEqual(page.gridview.data[index]["status"], "Paid")
+        page.tree.selection_set("0")
+        receipt = page.receipt()
+        self.app.update()
+        self.assertIn("Receipt", receipt.title())
+        receipt.close()
+        self.app.navigate("reports")
+        page = self.app.page
+        page.kind.set("Receipts by payment date")
+        page.preset(0)
+        self.assertEqual(page.daily_table.data[0]["amount"], balance)
+        page.kind.set("Patient registrations")
+        page.clear()
+        self.assertEqual(sum(row["count"] for row in page.daily_table.data), 24)
+
+    def test_demo_reset_and_team_editor(self):
+        from database import Database
+        from team import assignments, edit_team
+
+        self.app.ready(Database(self.directory / "class.db", demo=True))
+        self.setup_admin()
+        self.assertEqual(len(self.app.clinic.rows("patients")), 24)
+        self.app.navigate("settings")
+        win = edit_team(self.app)
+        self.app.update()
+        first = win.fields[0][1].get()
+        win.swap(0)
+        self._set(win.fields[0][0], "Frezer Demo")
+        win.save.invoke()
+        self.acknowledge()
+        plan = assignments(self.app.clinic)
+        self.assertEqual(plan[1][1], first)
+        self.assertEqual(plan[0][0], "Frezer Demo")
+        with patch("settings.confirm", return_value=True):
+            self.app.page.reset_button.invoke()
+        self.acknowledge()
+        self.assertEqual(assignments(self.app.clinic), plan)
+        self.assertEqual(len(self.app.clinic.rows("doctors")), 6)
+
+    def test_dashboard_shortcuts_and_sample_scope(self):
+        from database import Database
+
+        self.app.ready(Database(self.directory / "tour.db", demo=True))
+        self.setup_admin()
+        for metric, count in [
+            ("active", 21),
+            ("inactive", 3),
+            ("today", 4),
+            ("doctors", 6),
+            ("bookings", 14),
+        ]:
+            self.app.navigate("dashboard")
+            self.app.page.open_metric(metric)
+            self.assertEqual(len(self.app.page.gridview.data), count)

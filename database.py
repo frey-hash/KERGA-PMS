@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from config import ADMIN, DATABASE_PATH, PREFIX, RECEPTION_PAGES, RECEPTION_WRITE
+from config import ADMIN, PREFIX, RECEPTION_PAGES, RECEPTION_WRITE, default_path
 from validation import Invalid
 
 ID_ERROR = "A patient with this ID already exists. Please review the existing patient records."
@@ -16,10 +16,30 @@ def now():
     return datetime.now().isoformat(sep=" ", timespec="seconds")
 
 
-def log(db, actor, action, target="", detail=""):
+def log(db, actor, action, target="", detail="", module=None, result="Success"):
+    """Use the caller's transaction so a failed write leaves no success event."""
+    if not module:
+        module = "Accounts"
+        for word, area in (
+            ("patient", "Patients"),
+            ("doctor", "Doctors"),
+            ("appointment", "Appointments"),
+            ("slot", "Settings"),
+            ("medical", "Visits"),
+            ("bill", "Billing"),
+            ("payment", "Billing"),
+            ("report", "Reports"),
+            ("database", "Database"),
+            ("timeout", "Settings"),
+            ("session", "Security"),
+            ("sign", "Security"),
+        ):
+            if word in action.casefold():
+                module = area
+                break
     db.execute(
-        "INSERT INTO logs(stamp, actor, action, target, detail) VALUES(?,?,?,?,?)",
-        (now(), actor, action, target, detail),
+        "INSERT INTO logs(stamp, actor, action, target, detail, module, result) VALUES(?,?,?,?,?,?,?)",
+        (now(), actor, action, target, detail, module, result),
     )
 
 
@@ -77,9 +97,12 @@ def check_version(db, table, original):
 class Database:
     """Open a fresh connection for each operation and close it on exit."""
 
-    def __init__(self, path=DATABASE_PATH):
-        self.path = Path(path).resolve()
+    def __init__(self, path=None, *, demo=False):
+        from config import demo_path
 
+        self.path = Path(path or default_path()).resolve()
+
+        self.request_demo = demo or (path is None and self.path == demo_path().resolve())
         self.initialize()
 
     def initialize(self):
@@ -87,7 +110,17 @@ class Database:
         with self.transaction(write=True) as connection:
             from migration import initialize
 
+            fresh = not connection.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
             initialize(self, connection)
+            if fresh and self.request_demo:
+                connection.execute("INSERT INTO settings VALUES('sample_state','new')")
+            self.is_demo = (
+                connection.execute("SELECT 1 FROM settings WHERE name='sample_state'").fetchone() is not None
+            )
+            if self.request_demo and not self.is_demo:
+                raise Invalid(
+                    "An unmarked database occupies the demo path. Keep it safe and select another path."
+                )
 
     @contextmanager
     def transaction(self, write=False):

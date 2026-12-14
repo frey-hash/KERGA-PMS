@@ -90,6 +90,8 @@ class LoginPage(ctk.CTkFrame):
         frame(form, width=442, height=1).grid(row=10, column=0)
         identity(form).grid(row=0, column=0, pady=(0, 12 if setup else 23))
         title = "Administrator Setup" if setup else "Session Locked" if locked else "Sign In to Your Account"
+        if app.database.is_demo:
+            title = "Demo  ·  " + title
         label(
             form,
             "  " + title,
@@ -148,7 +150,7 @@ class LoginPage(ctk.CTkFrame):
         self.submit.bind("<FocusIn>", lambda e: self.submit.configure(border_width=2, border_color=INK))
         self.submit.bind("<FocusOut>", lambda e: self.submit.configure(border_width=0))
         if locked:
-            button(form, "Switch account", app.logout, kind="quiet").grid(row=9, column=0, pady=5)
+            button(form, "Log out / switch account", app.logout, kind="quiet").grid(row=9, column=0, pady=5)
         else:
             label(form, SLOGAN, 12, fg=ACCENT).grid(row=9, column=0, pady=(9, 0))
         initial = self.full_name or (self.password if self.username.get() else self.username)

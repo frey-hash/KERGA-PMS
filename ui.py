@@ -66,6 +66,10 @@ def font(size=13, bold=False):
 
 @lru_cache(maxsize=240)
 def art(name, w, h):
+    if name == "logo-transparent":
+        return c.CTkImage(
+            loaded_image(ASSETS / "logo-light.png"), loaded_image(ASSETS / "logo-dark.png"), size=(w, h)
+        )
     return c.CTkImage(loaded_image(ASSETS / f"{name}.png"), size=(w, h))
 
 
@@ -205,10 +209,22 @@ class Modal(c.CTkToplevel):
         self.after_idle(self.show)
 
     def show(self):
+        # A subtle perimeter separates the dialog even on displays without shadows.
+        for x, y, anchor in [(0, 0, "nw"), (1, 0, "ne")]:
+            frame(self, LINE, width=1).place(relx=x, rely=y, relheight=1, anchor=anchor)
+        frame(self, LINE, height=1).place(relx=0, rely=1, relwidth=1, anchor="sw")
+        frame(self, TEAL, height=4).place(relx=0, rely=0, relwidth=1)
+        if sys.platform == "win32":
+            self.after(220, lambda: self.iconbitmap(str(ASSETS / "KERGA.ico")))
         self.deiconify()
         self.lift()
         self.grab_set()
         self.focus_set()
+        self.after(75, self.focus_if_active)
+
+    def focus_if_active(self):
+        if self.grab_current() is self and self.focus_get() is None:
+            self.focus_force()
 
     def close(self):
         previous = self.prior
@@ -220,9 +236,11 @@ class Modal(c.CTkToplevel):
 
 
 def confirm(parent, title, text, action="Continue", danger=False):
-    win = Modal(parent, title, 490, 250)
+    win = Modal(parent, title, 510, 290)
     win.answer = False
-    label(win, title, 19, True, INK).grid(row=0, column=0, padx=25, pady=(25, 8), sticky="w")
+    label(win, title, 19, True, RED if danger else ("#986009", "#FFC76D")).grid(
+        row=0, column=0, padx=25, pady=(25, 8), sticky="w"
+    )
     label(win, text, 14, fg=MUTED, wraplength=435, justify="left").grid(row=1, column=0, padx=25, sticky="nw")
     win.grid_rowconfigure(1, weight=1)
     controls = frame(win)
@@ -243,7 +261,7 @@ def calendar_picker(parent, target):
         current = iso(target.get())
     except Invalid:
         current = date.today()
-    win = Modal(parent, "Choose date", 390, 421)
+    win = Modal(parent, "Choose date • Gregorian", 390, 421)
     controls = frame(win)
     controls.grid(row=0, column=0, pady=(19, 10))
     days = frame(win)
@@ -415,3 +433,52 @@ class Grid(c.CTkFrame):
         if len(rows) != 1:
             raise Invalid("Select one record first.")
         return rows[0]
+
+
+class Success(Modal):
+    """Display committed values until the user acknowledges them."""
+
+    def __init__(self, parent, title, message="", patient=None):
+        super().__init__(parent, title, 470, 475 if patient else 310)
+        self.patient = patient
+        label(
+            self, "  KERGA PMS", 13, True, INK, image=art("logo-transparent", 34, 32), compound="left"
+        ).grid(row=0, column=0, pady=(18, 10))
+        circle = frame(self, ("#119650", "#128550"), 32, width=64, height=64)
+        circle.grid(row=1, column=0)
+        circle.grid_propagate(False)
+        label(circle, "", image=icon("check", "white", 38), width=38, height=38).grid(
+            row=0, column=0, padx=13, pady=13
+        )
+        label(self, title, 20, True, INK, wraplength=420, justify="center").grid(
+            row=2, column=0, pady=(11, 5)
+        )
+        label(self, message, 13, fg=MUTED, wraplength=400, justify="center").grid(row=3, column=0, padx=24)
+        self.grid_rowconfigure(4, weight=1)
+        if patient:
+            box = frame(self, SOFT, 13)
+            box.grid(row=4, column=0, padx=26, pady=(14, 0), sticky="ew")
+            box.grid_columnconfigure(1, weight=1)
+            for i, (key, caption) in enumerate(
+                [
+                    ("id", "Patient ID"),
+                    ("name", "Full name"),
+                    ("status", "Status"),
+                    ("registered", "Registered"),
+                ]
+            ):
+                label(box, caption, 12, fg=MUTED).grid(row=i, column=0, sticky="nw", padx=(16, 8), pady=6)
+                text = patient[key]
+                if key == "name" and len(text) > 38:
+                    name = entry(box, width=210)
+                    name.insert(0, text)
+                    name._entry.configure(state="readonly", readonlybackground=color(CARD))
+                    name.grid(row=i, column=1, padx=(0, 12), sticky="ew")
+                else:
+                    label(
+                        box, text, 13, True, ACCENT if i == 0 else INK, wraplength=264, justify="right"
+                    ).grid(row=i, column=1, padx=(0, 16), sticky="e", pady=6)
+        self.done = button(self, "Done", self.close, height=44)
+        self.done.grid(row=5, column=0, padx=28, pady=20, sticky="ew")
+        self.bind("<Return>", lambda event: self.close())
+        self.bind("<KP_Enter>", lambda event: self.close())

@@ -11,10 +11,10 @@
 | auth.py, users.py | Original account service, enrollment, sign-in, session validation and administrator-controlled resets |
 | validation.py, patients.py | Unicode normalization, dates, completed age, phone normalization, duplicate tickets and registration |
 | operations.py, reporting.py | Original patient service interface, inclusive reports, SQL aggregation and atomic UTF-8 CSV export |
-| clinic.py, appointments.py | Authorized CRUD, linked reads, exact amounts, booking intervals and backups |
+| clinic.py, appointments.py, encounters.py | Authorized operations, linked reads, exact amounts and booking conflicts |
 | registration.py, records.py, patient_page.py | Forms, searchable selectors, record lists and patient history |
 | dashboard.py, reports.py, settings.py | Counts, Matplotlib charts, export, device preferences and appointment duration |
-| database.py, schema.sql, migration.py | Connections, foreign keys, writer transactions, persistent ID reservation, schema and upgrades |
+| database.py, schema.sql, schema_v2.sql, migration.py, recovery.py | Connections, foreign keys, writer transactions, persistent ID reservation, schema and upgrades |
 
 ## Data model
 
@@ -26,6 +26,9 @@ erDiagram
     PATIENTS ||--o{ MEDICAL : has
     DOCTORS ||--o{ MEDICAL : records
     PATIENTS ||--o{ BILLS : receives
+    BILLS ||--o{ PAYMENTS : receives
+    APPOINTMENTS o|--o{ MEDICAL : links
+    APPOINTMENTS o|--o{ BILLS : links
     USERS ||--o{ LOGS : acts
 ```
 
@@ -43,12 +46,12 @@ The diagram represents logical links. SQLite enforces the staff registration lin
 | View doctors | Yes | Yes |
 | Add or edit doctors | Yes | No |
 | Read or edit medical records | Yes | No |
-| Create and update bills | Yes | Yes |
+| Create bills, edit unpaid bills and add payments | Yes | Yes |
 | View dashboard and registration summaries | Yes | Yes |
 | Export patient CSV, view logs, manage staff or back up | Yes | No |
 | Delete patient, doctor, appointment, medical or billing records | Yes | No |
 | Change appearance and lock the session | Yes | Yes |
-| Change booking duration | Yes | No |
+| Change booking duration, security timeout, restore or reset demo | Yes | No |
 
 Staff deactivation preserves the original accounts and their historical references. Public administrator enrollment closes after setup. The account service uses PBKDF2-HMAC-SHA256, unique 32-byte salts, 600,000 iterations for new credentials and constant-time comparison. Existing hashes retain their recorded iteration counts. Five failed attempts on an account trigger a one-minute delay. Deactivation and password resets invalidate sessions. Authorization is checked inside service transactions and periodically during a session.
 
@@ -64,4 +67,10 @@ A booking occupies the local-time interval from its start up to, excluding, the 
 
 New bookings may be scheduled or confirmed. A scheduled booking can advance to confirmed, completed, cancelled or no-show. A confirmed booking can advance to a terminal status. Terminal records cannot be reopened or moved. The reason may still be corrected. Available doctors alone receive new or moved appointments.
 
-ETB values are parsed with Decimal and stored as integer cents. Total must be positive. Paid must be between zero and total. The balance and payment status are derived on read. Billing is a simple per-service ledger with cumulative payments.
+ETB values are parsed with Decimal and stored as integer cents. Total must be positive. Paid must be between zero and total. The balance and payment status are derived on read. Each payment is a new row. A transaction updates the cached paid amount, its revision and the audit event. Cancellation is limited to unpaid bills and administrators. No refund or gateway is implemented.
+
+## Additional modules
+
+analytics.py chooses trusted GROUP BY expressions. reports.py draws the current selection and reporting.py guards file export. billing.py previews payments. filters.py applies optional record filters. samples.py seeds and resets isolated examples. team.py keeps the proposed presentation plan separate from users. recovery.py checks the schema and restores rows in dependency order.
+
+The local audit history is useful for a classroom demonstration. Anyone able to modify SQLite files directly can change it. Administer folder permissions separately. There is no database encryption, external audit server or claim of medical suitability.

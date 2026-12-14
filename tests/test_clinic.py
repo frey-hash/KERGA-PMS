@@ -285,7 +285,7 @@ class SchedulingTests(Base):
             doctor_id=self.s.save_doctor(DOC),
             patient_id=self.register(),
         )
-        self.second = self.s.save_doctor(dict(DOC, name="New Doctor"))
+        self.second = self.s.save_doctor(dict(DOC, name="New Doctor", phone="0711223345"))
 
     def book(self, **kw):
         return self.s.save_appointment(dict(self.booking, **kw))
@@ -340,10 +340,25 @@ class SchedulingTests(Base):
 
     def test_history_and_finance(self):
         patient = self.booking["patient_id"]
-        self.s.save_medical(dict(self.booking, visit=str(date.today()), diagnosis="Test", treatment="Review"))
+        self.s.save_medical(
+            dict(
+                self.booking,
+                visit=str(date.today()),
+                symptoms="Test",
+                medication="Not Prescribed",
+                diagnosis="Test",
+                treatment="Review",
+            )
+        )
         self.assertEqual(len(self.s.rows("medical", patient)), 1)
         data = dict(
-            patient_id=patient, service="Consultation", total="25.40", paid="1.99", billed=str(date.today())
+            patient_id=patient,
+            service="Consultation",
+            total="25.40",
+            paid="1.99",
+            method="Cash",
+            paid_on=str(date.today()),
+            billed=str(date.today()),
         )
         self.s.save_bill(data)
         self.assertRaises(Invalid, self.s.save_bill, dict(data, paid="500"))

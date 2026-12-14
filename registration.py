@@ -5,7 +5,7 @@ from datetime import date
 import customtkinter as c
 
 from appointments import TRANSITIONS
-from config import ACTIVE, AVAILABILITY, BLOOD, GENDERS, PATIENT_STATUS
+from config import ACTIVE, AVAILABILITY, BLOOD, GENDERS, METHODS, PATIENT_STATUS, SERVICES, SPECIALTIES
 from patients import DuplicateReview
 from ui import (
     ACCENT,
@@ -20,12 +20,13 @@ from ui import (
     button,
     calendar_picker,
     combo,
+    confirm,
     entry,
     font,
     frame,
     label,
 )
-from validation import Invalid, age
+from validation import ActionReview, Invalid, age
 
 ACTIONS = {
     "patients": "Register Patient",
@@ -39,7 +40,7 @@ FIELDS = {
     "patients": [
         ("name", "Full name"),
         ("gender", "Gender"),
-        ("dob", "Date of birth"),
+        ("dob", "Date of birth  ·  Gregorian"),
         ("age", "Age"),
         ("phone", "Phone number"),
         ("address", "Address"),
@@ -59,13 +60,17 @@ FIELDS = {
         ("specialty", "Specialization"),
         ("phone", "Phone number"),
         ("availability", "Availability"),
+        ("status", "Doctor status"),
     ],
     "medical": [
         ("patient_id", "Patient"),
         ("doctor_id", "Doctor"),
         ("visit", "Visit date"),
+        ("appointment_id", "Appointment (optional)"),
+        ("symptoms", "Symptoms"),
         ("diagnosis", "Diagnosis"),
-        ("treatment", "Treatment"),
+        ("treatment", "Treatment notes"),
+        ("medication", "Prescribed medication"),
         ("notes", "Notes (optional)"),
     ],
     "bills": [
@@ -75,6 +80,9 @@ FIELDS = {
         ("total", "Total (ETB)"),
         ("paid", "Amount paid (ETB)"),
         ("balance", "Balance (ETB)"),
+        ("method", "Method if paid"),
+        ("paid_on", "Payment date if paid"),
+        ("appointment_id", "Appointment (optional)"),
     ],
 }
 HINT = dict(
@@ -85,26 +93,26 @@ HINT = dict(
     total="0.00",
     reason="Visit purpose",
 )
-OPTIONS = dict(gender=GENDERS, blood=BLOOD, availability=AVAILABILITY)
+OPTIONS = dict(method=("",) + METHODS, gender=GENDERS, blood=BLOOD, availability=AVAILABILITY)
 
 
-def choose(parent, clinic, table, callback):
+def choose(parent, clinic, table, callback, patient_id=None):
     from clinic import matches
     from records import COLUMNS
 
-    noun = "patient" if table == "patients" else "doctor"
+    noun = table[:-1]
     win = Modal(parent, "Select " + noun, 800, 505)
     win.grid_rowconfigure(2, weight=1)
     label(win, "Select a " + noun, 21, True, INK).grid(row=0, column=0, padx=23, pady=(20, 10), sticky="w")
     query = entry(win, "Search by name, ID or phone")
     query.grid(row=1, column=0, padx=23, sticky="ew")
-    data = clinic.rows(table)
+    data = clinic.rows(table, patient_id)
 
     def select():
         callback(tableview.one())
         win.close()
 
-    columns = COLUMNS[table] if table == "doctors" else COLUMNS[table][:6]
+    columns = COLUMNS[table] if table != "patients" else COLUMNS[table][:6]
     tableview = Grid(win, columns, select, single=True)
     tableview.grid(row=2, column=0, padx=23, pady=13, sticky="nsew")
 
@@ -137,7 +145,9 @@ def duplicate_dialog(parent, app, review):
     win = Modal(parent, title, 865, 540)
     win.answer = None
     win.grid_rowconfigure(2, weight=1)
-    label(win, title, 21, True, INK).grid(row=0, column=0, sticky="w", padx=24, pady=(22, 5))
+    label(win, title, 21, True, ("#975800", "#FFC375")).grid(
+        row=0, column=0, sticky="w", padx=24, pady=(22, 5)
+    )
     label(win, message, 14, fg=MUTED, wraplength=780, justify="left").grid(
         row=1, column=0, sticky="w", padx=24
     )
@@ -185,6 +195,7 @@ class PatientForm(c.CTkFrame):
         super().__init__(parent, fg_color=CARD, corner_radius=15, border_width=1, border_color=LINE)
         self.app, self.table, self.original, self.finish = app, table, original, finish
         self.fields, self.links = {}, {}
+        self.saving = False
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
         head = frame(self)
@@ -234,12 +245,14 @@ class PatientForm(c.CTkFrame):
 
     def build(self):
         for i, (key, caption) in enumerate(FIELDS[self.table]):
+            if self.original and key in ("method", "paid_on"):
+                continue
             cell = frame(self.body)
             cell.grid(row=i // 2, column=i % 2, padx=10, pady=(8, 5), sticky="ew")
             cell.grid_columnconfigure(0, weight=1)
             label(cell, caption, 13, True, INK).grid(row=0, column=0, columnspan=2, pady=(0, 4), sticky="w")
             default = self.defaults.get(key)
-            if key in ("patient_id", "doctor_id"):
+            if key in ("patient_id", "doctor_id", "appointment_id"):
                 self.link(cell, key, default)
                 continue
             if key in OPTIONS or key == "status":
@@ -247,6 +260,9 @@ class PatientForm(c.CTkFrame):
                 if key == "status" and self.table == "appointments":
                     options = TRANSITIONS[self.original["status"]] if self.original else ACTIVE
                 widget = combo(cell, options, default or ("" if key == "gender" else options[0]))
+            elif key in ("specialty", "service"):
+                choices = SPECIALTIES if key == "specialty" else SERVICES
+                widget = combo(cell, choices, default or "", editable=True)
             elif key == "time":
                 widget = combo(
                     cell,
@@ -256,7 +272,7 @@ class PatientForm(c.CTkFrame):
                 )
             elif key in ("age", "balance"):
                 widget = label(cell, "", 14, True, ACCENT, fg_color=SOFT, corner_radius=8, height=40)
-            elif key in ("treatment", "notes"):
+            elif key in ("treatment", "notes", "symptoms", "diagnosis", "medication"):
                 widget = c.CTkTextbox(
                     cell,
                     height=86,
@@ -267,8 +283,21 @@ class PatientForm(c.CTkFrame):
                     wrap="word",
                 )
                 widget.insert("1.0", default or "")
+                if key == "medication":
+
+                    def none_prescribed(box=widget):
+                        if box.get("1.0", "end-1c").strip() and not confirm(
+                            self, "Replace medication?", "Replace this entry with Not Prescribed?"
+                        ):
+                            return
+                        box.delete("1.0", "end")
+                        box.insert("1.0", "Not Prescribed")
+
+                    button(cell, "Not Prescribed", none_prescribed, kind="quiet", height=28, size=11).grid(
+                        row=2, column=0, sticky="e"
+                    )
             else:
-                isdate = key in ("dob", "visit", "billed", "date")
+                isdate = key in ("dob", "visit", "billed", "date", "paid_on")
                 widget = entry(cell, "YYYY-MM-DD" if isdate else HINT.get(key, ""))
                 if isdate:
                     if key != "dob" and not default:
@@ -286,6 +315,8 @@ class PatientForm(c.CTkFrame):
                     default = "0.00"
                 if default:
                     widget.insert(0, default)
+                if key == "paid" and self.original:
+                    widget.configure(state="disabled")
                 widget.bind("<KeyRelease>", self.derive)
                 widget.bind("<<Picked>>", self.derive)
             widget.grid(row=1, column=0, sticky="ew")
@@ -293,25 +324,39 @@ class PatientForm(c.CTkFrame):
         self.derive()
 
     def link(self, cell, key, default):
-        table = "patients" if key == "patient_id" else "doctors"
-        display = label(
-            cell, "Choose a " + table[:-1], 13, fg=MUTED, wraplength=270, justify="left", height=40
-        )
+        table = {"patient_id": "patients", "doctor_id": "doctors", "appointment_id": "appointments"}[key]
+        display = label(cell, "Select " + table[:-1], 13, fg=MUTED, wraplength=270, justify="left", height=40)
         display.grid(row=1, column=0, sticky="w")
 
         def selected(row):
             self.links[key] = row["id"]
-            value = f"{row['name']}  ·  {row['id']}"
+            if table == "appointments":
+                value = f"{row['id']} · {row['date']} · {row['doctor']}"
+            else:
+                value = f"{row['name']}  ·  {row['id']}"
             if table == "doctors":
-                value += f"  ·  {row['specialty']}  ·  {row['availability']}"
+                value += f"  ·  {row['specialty']}  ·  {row['availability']} · {row['status']}"
             display.configure(text=value, text_color=INK)
 
         if default:
             selected(self.app.clinic.find(table, default))
+
+        def pick_record():
+            patient = self.links.get("patient_id") if table == "appointments" else None
+            choose(self, self.app.clinic, table, selected, patient)
+
+        def clear_link():
+            self.links.pop(key, None)
+            display.configure(text="Select appointment", text_color=MUTED)
+
+        if table == "appointments":
+            button(cell, "Unlink", clear_link, kind="quiet", size=11, height=26).grid(
+                row=2, column=0, sticky="w"
+            )
         button(
             cell,
             "",
-            lambda: choose(self, self.app.clinic, table, selected),
+            pick_record,
             "search",
             "soft",
             width=42,
@@ -337,45 +382,81 @@ class PatientForm(c.CTkFrame):
             self.fields["balance"].configure(text="   " + value)
 
     def save(self):
+        """Prevent a second click from starting another transaction or review."""
+        dialog = self.app.success_dialog
+        if self.saving or dialog and dialog.winfo_exists() or not self.app.user:
+            return
+        self.saving = True
+        self.save_button.configure(state="disabled")
+        try:
+            self.submit()
+        finally:
+            self.saving = False
+            if self.winfo_exists():
+                self.save_button.configure(state="normal")
+
+    def submit(self):
         data = dict(self.links)
         for k, w in self.fields.items():
             if k not in ("age", "balance"):
                 data[k] = w.get("1.0", "end-1c") if isinstance(w, c.CTkTextbox) else w.get()
         action = {
-            "patients": "save_patient",
-            "appointments": "save_appointment",
-            "doctors": "save_doctor",
-            "medical": "save_medical",
-            "bills": "save_bill",
+            "patients": self.app.clinic.save_patient,
+            "appointments": self.app.clinic.save_appointment,
+            "doctors": self.app.clinic.save_doctor,
+            "medical": self.app.clinic.save_medical,
+            "bills": self.app.clinic.save_bill,
         }[self.table]
         approval = {}
         from database import SessionExpired
 
         while True:
             try:
-                code = getattr(self.app.clinic, action)(data, self.original, **approval)
+                code = action(data, self.original, **approval)
                 break
             except DuplicateReview as review:
                 answer = duplicate_dialog(self, self.app, review)
                 if not answer:
                     return
                 approval = dict(confirmed=answer[0], reason=answer[1])
+            except ActionReview as review:
+                if not confirm(self, "Review before saving", str(review), "Save"):
+                    return
+                approval = dict(confirmed=review.ticket)
             except SessionExpired:
                 raise
             except Invalid as error:
                 self.error.configure(text=str(error))
                 return
+        # A service returns only after the transaction commits.
+        patient = None
+        if self.table == "patients" and not self.original:
+            patient = self.app.clinic.find("patients", code)
         if self.finish:
             self.finish()
         else:
             self.reset()
-        msg = "Updated" if self.original else "Patient registered" if self.table == "patients" else "Created"
-        self.app.notify(f"{msg} successfully  ·  {code}")
+        if patient:
+            self.app.success(
+                "Registration Successful!",
+                "The patient has been successfully registered in KERGA PMS.",
+                patient,
+            )
+        else:
+            titles = {
+                "appointments": "Appointment scheduled",
+                "medical": "Medical record saved",
+                "doctors": "Doctor registered",
+                "bills": "Bill created",
+            }
+            self.app.success(
+                "Changes saved" if self.original else titles[self.table], f"Record ID  ·  {code}"
+            )
 
 
 def edit_dialog(parent, app, table, original=None, patient_id=None, refresh=None):
     title = "Edit " + original["id"] if original else ACTIONS[table]
-    win = Modal(parent, title, 820, 575 if table != "doctors" else 410)
+    win = Modal(parent, title, 820, 590 if table != "doctors" else 495)
     win.grid_rowconfigure(0, weight=1)
 
     def finish():

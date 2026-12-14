@@ -34,7 +34,7 @@ def staff_dialog(parent, app, row=None):
     def finish(message):
         win.close()
         app.refresh()
-        app.notify(message)
+        app.success(message, "The staff list is up to date.")
 
     def toggle():
         status = "Inactive" if row["status"] == "Active" else "Active"

@@ -6,7 +6,7 @@ Run from the project root in an environment with the dependencies installed.
 
 | Check | Command |
 | --- | --- |
-| Business and database logic | `python -m unittest tests.test_system tests.test_clinic -v` |
+| Business and database logic | `python -m unittest tests.test_system tests.test_clinic tests.test_expansion -v` |
 | Full desktop suite in Windows PowerShell | `$env:KERGA_RUN_GUI_TESTS="1"` followed by `python -m unittest discover -v` |
 | Full desktop suite in a graphical Linux session | `KERGA_RUN_GUI_TESTS=1 python -m unittest discover -v` |
 | Optional static checks with Ruff installed | `ruff check` and `ruff format --check` |
@@ -15,7 +15,7 @@ Without the environment flag the GUI tests intentionally skip. A display is requ
 
 ## Results during development
 
-The supplied baseline passed its 27 service tests and both original desktop workflows before any source changes. KERGA adapts the original cases to generated IDs, birthday validation, review prompts and the expanded navigation. The version 1.1 suite has 66 service tests and eight native GUI tests. The complete run passed on Linux with CPython 3.13, Tk 8.6, CustomTkinter 6.0, Pillow 13 and Matplotlib 3.11 on a 1440 × 900 virtual display. Separate visual checks used simulated 125% and 150% scaling. The release includes the verbose test log in `verification`.
+The supplied baseline passed its 27 service tests and both original desktop workflows before any source changes. KERGA adapts the original cases to generated IDs, birthday validation, review prompts and the expanded navigation. The version 2.0 suite has 86 service tests and 14 native GUI tests. The complete run passed on Linux with CPython 3.13, Tk 8.6, CustomTkinter 6.0, Pillow 13 and Matplotlib 3.11 on a 1440 × 900 virtual display. Separate visual checks used simulated 125% and 150% scaling. The release includes the verbose test log in `verification`.
 
 | GUI workflow | Assertions |
 | --- | --- |
@@ -27,6 +27,8 @@ The supplied baseline passed its 27 service tests and both original desktop work
 | Picker and billing | Real calendar interaction, searchable patient selection and exact payment balance |
 | Setup and sign-in artwork | Image resolution, viewport sizing and form bounds after resizing |
 | Text size | Three choices, navigation, table and form fonts, chart labels, saved preference after restart |
+
+Additional GUI checks exercise the centered dialog and repeated click, registration rollback, automatic lock and credential reset, payment history and dark reports, demo reset with team swaps, and dashboard shortcuts.
 
 Service tests include simultaneous registrations and bookings, review ticket invalidation, non-reusable IDs, invalid dates and phones, account revocation, migration of shared contacts, a legacy unique phone constraint, backup integrity and rejection of unknown schemas. A manual scripted smoke run additionally checks the real splash, a fresh administrator, fictional clinic data and live reporting.
 

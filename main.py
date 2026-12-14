@@ -7,6 +7,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from tkinter import TclError, messagebox
 
 import customtkinter as ctk
@@ -30,6 +31,7 @@ from ui import (
     INK,
     MUTED,
     TEAL,
+    Success,
     art,
     button,
     frame,
@@ -49,7 +51,7 @@ DESCRIPTIONS = dict(
     appointments="Manage bookings and visit status",
     medical="Review visits and treatment notes",
     bills="Track charges and payments in ETB",
-    reports="Registration statistics by date and age",
+    reports="Activity and trends by date",
     staff="Manage staff access and reset passwords",
     logs="Staff actions and duplicate overrides",
     settings="Workspace preferences and local data",
@@ -60,8 +62,9 @@ SIDEBAR = "#073F54"
 class Application(ctk.CTk):
     """Own the current session and switch CTkFrame pages inside one window."""
 
-    def __init__(self, database_path=DATABASE_PATH, *, splash=True):
-        self.pref_file = Path(database_path).parent / "kerga.local"
+    def __init__(self, database_path=None, *, splash=True):
+        self.standard_path = database_path or DATABASE_PATH
+        self.pref_file = Path(database_path or DATABASE_PATH).parent / "kerga.local"
         try:
             self.pref = json.loads(self.pref_file.read_text(encoding="utf-8"))
             if not isinstance(self.pref, dict):
@@ -69,7 +72,9 @@ class Application(ctk.CTk):
         except (OSError, ValueError):
             self.pref = {}
         self.pref["text_size"] = set_text_size(self.pref.get("text_size"))
-        ctk.set_appearance_mode("Dark" if self.pref.get("theme") == "Dark" else "Light")
+        if self.pref.get("theme") not in ("Light", "Dark", "System"):
+            self.pref["theme"] = "Light"
+        ctk.set_appearance_mode(self.pref["theme"])
         super().__init__(fg_color=BG)
         art.cache_clear()
         icon.cache_clear()
@@ -80,8 +85,12 @@ class Application(ctk.CTk):
             1, self.winfo_screenwidth() / (1030 * scale), (self.winfo_screenheight() - 68) / (625 * scale)
         )
         if ratio < 1:
-            ctk.set_widget_scaling(ratio)
-            ctk.set_window_scaling(ratio)
+            ctk.set_widget_scaling(ctk.ScalingTracker.widget_scaling * ratio)
+            ctk.set_window_scaling(ctk.ScalingTracker.window_scaling * ratio)
+            # Applying scaling temporarily locks CTk to its original default size.
+            # Restore the bounds immediately so the first form fits on first paint.
+            self.maxsize(10000, 10000)
+            self.minsize(1020, 625)
         screen_scale = self._get_window_scaling()
         width = min(1280, int((self.winfo_screenwidth() - 10) / screen_scale))
         height = min(730, int((self.winfo_screenheight() - 68) / screen_scale))
@@ -90,6 +99,12 @@ class Application(ctk.CTk):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(0, weight=1)
         self.user = self.screen = self.page = self.clinic = self.destination = None
+        self.success_dialog = None
+        self.locked_key = None
+        self.last_activity = monotonic()
+        self.idle_seconds = 300
+        for event in ("<KeyPress>", "<ButtonPress>", "<MouseWheel>", "<Motion>"):
+            self.bind_all(event, self.activity, add="+")
         self.collapsed = False
         self.banner = None
         self.failures = []
@@ -140,16 +155,35 @@ class Application(ctk.CTk):
 
     def ready(self, database):
         self.database = database
+        self.pref_file = database.path.parent / "kerga.local"
         self.auth = AuthService(database)
         self.patients = PatientService(database, self.auth)
         self.reports = ReportService(self.patients)
         self.show_login()
 
+    def switch_workspace(self):
+        """Switch only after the current admin has confirmed in Settings."""
+        from config import demo_path
+
+        with self.clinic.access("settings", admin_only=True):
+            pass
+        target = (
+            Database(
+                self.standard_path
+                if Path(self.standard_path).resolve() != self.database.path
+                else DATABASE_PATH
+            )
+            if self.database.is_demo
+            else Database(demo_path(), demo=True)
+        )
+        self.logout()
+        self.ready(target)
+
     def show_login(self, locked=None):
-        setup = self.auth.needs_setup()
         if self.screen is not None:
             self.screen.destroy()
         self.page = None
+        setup = False if locked else self.auth.needs_setup()
         self.title(TITLE + "  •  " + ("Administrator setup" if setup else "Locked" if locked else "Login"))
         self.screen = LoginPage(self, self, setup=setup, locked=locked)
         self.screen.grid(row=0, column=0, sticky="nsew")
@@ -172,15 +206,24 @@ class Application(ctk.CTk):
     def sign_in(self, username, password):
         try:
             if self.screen.locked:
+                if not self.auth.still_active(self.locked_key):
+                    self.invalidate()
+                    return
                 username = self.screen.locked
             self.user = self.auth.login(username, password)
         except (AuthenticationError, ValidationError) as error:
             self.screen.error.configure(text=str(error), text_color=("#B73549", "#FF8994"))
             return
+        if self.screen.locked and self.auth.session_key() != self.locked_key:
+            self.invalidate()
+            return
+        self.locked_key = None
         if not self.screen.locked:
             self.pref["username"] = self.user.username if self.screen.remember.get() else ""
             self.save_preferences()
         self.clinic = Clinic(self.database, self.auth)
+        self.idle_seconds = self.clinic.timeout() * 60
+        self.last_activity = monotonic()
         self._build_workspace()
         self.navigate("dashboard")
 
@@ -192,22 +235,49 @@ class Application(ctk.CTk):
                 self.auth.logout()
         self.destroy()
 
-    def lock(self):
-        self.logout(self.user.username)
+    def activity(self, event):
+        if self.user:
+            self.last_activity = monotonic()
 
-    def logout(self, locked=None):
+    def lock(self):
+        if self.user:
+            self.locked_key = self.auth.session_key()
+            self.logout(self.user.username, "Session locked")
+
+    def invalidate(self):
+        self.logout(action="Session invalidated")
+        self.screen.error.configure(text="Account access changed. Please sign in again.")
+
+    def logout(self, locked=None, action="Signed out"):
+        # Destroy secondary windows before replacing the workspace. This also
+        # ends nested wait_window calls without accepting their confirmations.
         for child in self.winfo_children():
             if isinstance(child, ctk.CTkToplevel):
                 child.destroy()
-        if self.clinic:
-            try:
-                self.clinic.logout()
-            except sqlite3.Error:
-                pass
-            finally:
-                self.auth.logout()
-        self.user = self.clinic = None
+        self.success_dialog = None
+        clinic = self.clinic
+        key = self.locked_key
+        self.user = self.clinic = self.destination = None
+        self.navigation = {}
+        if not locked:
+            self.locked_key = None
+        self.auth.logout()
         self.show_login(locked)
+        try:
+            if clinic:
+                clinic.logout(action)
+            elif key:
+                from database import log
+
+                with self.database.transaction(True) as db:
+                    log(db, key[0], action)
+        except sqlite3.Error:
+            pass
+
+    def success(self, title, message="", patient=None):
+        if self.user:
+            self.success_dialog = Success(self, title, message, patient)
+            return self.success_dialog
 
     def save_preferences(self):
         try:
@@ -286,6 +356,10 @@ class Application(ctk.CTk):
         footer = frame(self.screen, height=42)
         footer.grid(row=2, column=1, sticky="ew")
         label(footer, image=art("footer", 810, 44)).place(relx=1, rely=1, anchor="se")
+        if self.database.is_demo:
+            label(footer, "  DEMO   /   Fictional Ethiopian records  ", 11, True, ACCENT, fg_color=BG).place(
+                x=18, rely=0.5, anchor="w"
+            )
 
     def build_sidebar(self):
         slim = self.collapsed
@@ -296,7 +370,7 @@ class Application(ctk.CTk):
         side.grid_columnconfigure(0, weight=1)
         side.grid_rowconfigure(1, weight=1)
         brand = frame(side)
-        brand.grid(row=0, column=0, pady=(17, 12))
+        brand.grid(row=0, column=0, pady=(12, 9))
         label(brand, image=art("logo-sidebar", 49, 45)).grid(row=0, column=0, rowspan=2, padx=(0, 6))
         if not slim:
             label(brand, "KERGA PMS", 19, True, "white", height=23).grid(row=0, column=1, sticky="sw")
@@ -308,7 +382,7 @@ class Application(ctk.CTk):
             width=w - 20,
             fg_color=SIDEBAR,
             corner_radius=0,
-            scrollbar_button_color=SIDEBAR,
+            scrollbar_button_color="#296980",
             scrollbar_button_hover_color="#327487",
         )
         menu.grid(row=1, column=0, sticky="nsew", padx=(8, 0))
@@ -318,7 +392,7 @@ class Application(ctk.CTk):
             if not self.clinic.allowed(k):
                 continue
             if k in ("reports", "settings"):
-                frame(menu, "#326172", height=1).grid(row=i * 2, column=0, sticky="ew", padx=10, pady=7)
+                frame(menu, "#326172", height=1).grid(row=i * 2, column=0, sticky="ew", padx=10, pady=3)
 
             def go(key=k):
                 self.navigate(key)
@@ -331,10 +405,10 @@ class Application(ctk.CTk):
                 "nav",
                 anchor="center" if slim else "w",
                 width=45 if slim else 192,
-                height=37,
+                height=34,
                 pixels=18,
                 bold=False,
-                border_spacing=8,
+                border_spacing=5,
             )
             b.grid(row=i * 2 + 1, column=0, sticky="ew", pady=1)
             self.navigation[k] = b
@@ -397,17 +471,23 @@ class Application(ctk.CTk):
         try:
             if self.user:
                 self.auth.current_user()
-        except AccessDenied:
-            self.logout()
+                self.idle_seconds = self.clinic.timeout() * 60
+            elif self.locked_key and not self.auth.still_active(self.locked_key):
+                self.invalidate()
+        except (AccessDenied, SessionExpired):
+            self.invalidate()
         except sqlite3.Error:
             pass
         finally:
             self.after(12000, self.verify_session)
 
     def tick(self):
-        if self.user:
-            self.clock()
         self.after(1000, self.tick)
+        if self.user:
+            if monotonic() - self.last_activity >= self.idle_seconds:
+                self.lock()
+            else:
+                self.clock()
 
     def navigate(self, destination):
         if not self.user:
@@ -418,7 +498,7 @@ class Application(ctk.CTk):
         if self.page is not None:
             self.page.destroy()
         self.destination = destination
-        self.title(APP_NAME + "  •  " + NAV[destination][0])
+        self.title(APP_NAME + ("  •  DEMO" if self.database.is_demo else "") + "  •  " + NAV[destination][0])
         self.heading.configure(text=NAV[destination][0])
         self.description.configure(text=DESCRIPTIONS[destination])
         self.highlight()
@@ -459,9 +539,12 @@ class Application(ctk.CTk):
     def report_callback_exception(self, kind, error, tb):
         if isinstance(error, (AccessDenied, SessionExpired)):
             if isinstance(error, SessionExpired) or self.auth._user_id is None:
-                self.logout()
+                self.invalidate()
+                return
             messagebox.showerror("KERGA — Access denied", str(error), parent=self)
-        elif isinstance(error, (ValidationError, OSError, sqlite3.Error)):
+        elif isinstance(error, (sqlite3.Error, OSError)):
+            messagebox.showerror("KERGA — Storage error", str(error), parent=self.grab_current() or self)
+        elif isinstance(error, ValidationError):
             messagebox.showwarning(
                 "KERGA — Check the information", str(error), parent=self.grab_current() or self
             )
@@ -472,9 +555,7 @@ class Application(ctk.CTk):
 
 def main():
     parser = argparse.ArgumentParser(description=f"Launch {APP_NAME}.")
-    parser.add_argument(
-        "--database", type=Path, default=DATABASE_PATH, help="open a separate SQLite database"
-    )
+    parser.add_argument("--database", type=Path, default=None, help="open a separate SQLite database")
     arguments = parser.parse_args()
     try:
         app = Application(arguments.database)

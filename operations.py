@@ -4,7 +4,7 @@ from datetime import date
 
 from clinic import Clinic
 from config import GENDERS, STATUSES
-from validation import ValidationError, compact_phone, normalize_patient_id
+from validation import ValidationError, compact_phone, key, normalize_patient_id
 
 PATIENT_COLUMNS = (
     ("patient_id", "Patient ID", 105),
@@ -50,8 +50,13 @@ class PatientService:
                 raise ValidationError("Select a valid gender filter.")
             if status is not None and status not in STATUSES:
                 raise ValidationError("Select a valid status filter.")
-            term = term.strip()
-            phone = compact_phone(term)
+            term = key(term)
+            from validation import phone as normalize_phone
+
+            try:
+                phone = normalize_phone(term)
+            except ValidationError:
+                phone = compact_phone(term)
             # Search the stored phone and its equivalent local or international form.
             rows = connection.execute(
                 f"""SELECT {PATIENT_FIELDS} FROM patient_report
