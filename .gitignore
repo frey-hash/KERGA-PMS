@@ -26,3 +26,15 @@ credentials/
 *.pem
 *.key
 *.bak
+
+.ruff_cache/
+data/
+*.zip
+*.bundle
+*.pdf
+*.html
+/docs/
+/practice.txt
+/WORK-LOG.md
+/tasks/
+/KERGA-V2-Team-Only/

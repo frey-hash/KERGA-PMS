@@ -8,6 +8,24 @@ from pathlib import Path
 from unittest.mock import patch
 
 
+class AssetTests(unittest.TestCase):
+    def test_icon_sheet_bounds_and_themes(self):
+        from ui import icon, icon_sheet
+
+        sheet, boxes = icon_sheet()
+        self.assertTrue(boxes)
+        for key, (left, top, right, bottom) in boxes.items():
+            with self.subTest(key=key):
+                self.assertTrue(0 <= left < right <= sheet.width)
+                self.assertTrue(0 <= top < bottom <= sheet.height)
+                self.assertIsNotNone(sheet.crop(boxes[key]).getbbox())
+                if key.endswith("-ink"):
+                    name = key.removesuffix("-ink")
+                    for shade in ("adaptive", "accent"):
+                        image = icon(name, shade)
+                        self.assertEqual(image.cget("light_image").size, image.cget("dark_image").size)
+
+
 @unittest.skipUnless(os.environ.get("KERGA_RUN_GUI_TESTS") == "1", "requires a desktop display")
 class DesktopTests(unittest.TestCase):
     def setUp(self):
