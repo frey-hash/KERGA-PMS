@@ -223,7 +223,7 @@ class MigrationTests(Base):
             user = source.execute("SELECT * FROM users").fetchone()
         db = sqlite3.connect(path)
         db.executescript(
-            (Path(__file__).parent / "original.sql")
+            (Path(__file__).parent / "legacy_schema.sql")
             .read_text()
             .replace("phone TEXT NOT NULL", "phone TEXT NOT NULL " + unique)
         )

@@ -19,7 +19,7 @@ A fresh installation opens a separate demo database with 24 fictional patients a
 
 Close KERGA and back up your old installation before upgrading. The previous `data/` folder stays in its original location. The new layout uses `app/data/`. To keep using your existing records, copy the closed data folder, including any SQLite sidecar files, into the new `app/` folder **before first launch**. Avoid overwriting another database. Recreate shortcuts after moving the application.
 
-KERGA keeps `kerga-demo.db` separate from `kerga.db` and the older `carepoint.db`. If both standard files exist, select a copy explicitly with `--database`. Verify the file path first because a new path starts an empty database. Older supported schemas receive a safety snapshot before migration. Check your records after upgrading and keep the original backup.
+The demo uses `kerga-demo.db`. Standard records use `kerga.db` or the original `carepoint.db`. If both standard files exist, select a copy explicitly with `--database`. Verify the file path first because a new path starts an empty database. Older supported schemas receive a safety snapshot before migration. Check your records after upgrading and keep the original backup.
 
 For classroom use only. SQLite storage is unencrypted. Use fictional records and keep databases, backups, credentials and exported reports out of Git.
 
@@ -55,8 +55,12 @@ $env:KERGA_RUN_GUI_TESTS = "1"
 
 [GitHub Actions](.github/workflows/tests.yml) runs service tests on Windows and the full suite with a virtual display on Linux.
 
+## From CarePoint to KERGA
+
+CarePoint PMS was the starting project. The team renamed it KERGA and adopted the supplied KERGA design. Version 2 adds linked appointments, medical histories, payment tracking and a separate demo workspace. KERGA still recognizes older databases so existing records and patient IDs survive an upgrade. The [legacy schema](tests/legacy_schema.sql) contains only the old table definitions and index for migration tests.
+
 ## Credits and AI assistance
 
-KERGA V2 builds on the supplied CarePoint PMS project and KERGA design board. OpenAI Codex assisted substantially with the Python implementation, interface, database changes, automated tests and documentation. The sign-in screen uses an AI-generated reconstruction of the hospital image from the reference board.
+OpenAI Codex assisted substantially with the Python implementation, interface, database changes, automated tests and documentation. The sign-in screen uses an AI-generated reconstruction of the hospital image from the reference board.
 
 The icon sheet preserves the original Lucide Static 1.91.0 raster images. See the [license and attribution](app/assets/LICENSE.txt).

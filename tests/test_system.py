@@ -43,7 +43,7 @@ class KergaTests(unittest.TestCase):
         self.auth.create_receptionist("Demo Receptionist", username, self.staff_password, self.staff_password)
         return self.auth.list_users(username)[0]
 
-    def patient(self, patient_id="CP-001", **changes):
+    def patient(self, patient_id="KRG-000001", **changes):
         fields = {
             "patient_id": patient_id,
             "full_name": "Selam Daba",
@@ -56,10 +56,10 @@ class KergaTests(unittest.TestCase):
         if "age" in changes:
             years = int(changes.pop("age"))
             fields["dob"] = str(date(date.today().year - years, 1, 1))
-        if patient_id in ("CP-002", "CP-003", "OLDER"):
+        if patient_id in ("KRG-000002", "KRG-000003", "OLDER"):
             fields.update(
-                full_name="Other Person" if patient_id == "CP-002" else "Third Person",
-                phone="0912345679" if patient_id == "CP-002" else "0912345670",
+                full_name="Other Person" if patient_id == "KRG-000002" else "Third Person",
+                phone="0912345679" if patient_id == "KRG-000002" else "0912345670",
             )
         fields.update(changes)
         return fields
@@ -173,10 +173,10 @@ class KergaTests(unittest.TestCase):
 
     def test_successful_registration_normalizes_identifier_and_applies_defaults(self):
         admin = self.setup_admin()
-        patient_id = self.patients.register(self.patient(" cp-001 ", full_name="  Selam Daba  ", age="0"))
+        patient_id = self.patients.register(self.patient(" krg-000001 ", full_name="  Selam Daba  ", age="0"))
         result = self.patients.get(patient_id)
         self.assertEqual(
-            (result["patient_id"], result["full_name"], result["age"]), ("CP-001", "Selam Daba", 0)
+            (result["patient_id"], result["full_name"], result["age"]), ("KRG-000001", "Selam Daba", 0)
         )
         self.assertEqual(result["blood_group"], "Unknown")
         self.assertEqual(result["registered_date"], date.today().isoformat())
@@ -199,8 +199,8 @@ class KergaTests(unittest.TestCase):
         self.setup_admin()
         self.patients.register(self.patient())
         with self.assertRaisesRegex(ValidationError, "already exists"):
-            self.patients.register(self.patient("  cp-001 "))
-        data = dict(self.patient(), patient_id="CP-002")
+            self.patients.register(self.patient("  krg-000001 "))
+        data = dict(self.patient(), patient_id="KRG-000002")
         with self.assertRaises(DuplicateReview) as warning:
             self.patients.register(data)
         self.patients.register(data, confirmed=warning.exception.ticket, reason="Identities verified")
@@ -213,7 +213,7 @@ class KergaTests(unittest.TestCase):
                 with self.assertRaises(ValidationError):
                     self.patients.register(self.patient(dob=age))
         self.patients.register(self.patient(age=130))
-        self.assertEqual(self.patients.get("CP-001")["age"], 130)
+        self.assertEqual(self.patients.get("KRG-000001")["age"], 130)
 
     def test_invalid_phone_rejection_and_valid_formatted_numbers(self):
         self.setup_admin()
@@ -222,23 +222,23 @@ class KergaTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValidationError, "Ethiopian phone number"):
                     self.patients.register(self.patient(phone=phone))
         self.patients.register(self.patient(phone="+251 (91) 234-5678"))
-        self.assertEqual(self.patients.get("CP-001")["phone"], "+251912345678")
+        self.assertEqual(self.patients.get("KRG-000001")["phone"], "+251912345678")
 
     def test_search_id_name_phone_gender_and_status(self):
         self.setup_admin()
         self.patients.register(self.patient(full_name="Éden Daba", phone="+251912345678"))
         data = self.patient(
-            "CP-002", full_name="Other Daba", gender="Male", status="Inactive", phone="0912345678"
+            "KRG-000002", full_name="Other Daba", gender="Male", status="Inactive", phone="0912345678"
         )
         with self.assertRaises(DuplicateReview) as warning:
             self.patients.register(data)
         self.patients.register(data, confirmed=warning.exception.ticket)
-        self.assertEqual([row["patient_id"] for row in self.patients.search("cp-001")], ["CP-001"])
-        self.assertEqual([row["patient_id"] for row in self.patients.search("ÉDEN")], ["CP-001"])
+        self.assertEqual([row["patient_id"] for row in self.patients.search("krg-000001")], ["KRG-000001"])
+        self.assertEqual([row["patient_id"] for row in self.patients.search("ÉDEN")], ["KRG-000001"])
         self.assertEqual(len(self.patients.search("09 1234 5678")), 2)
         self.assertEqual(len(self.patients.search("+251912345678")), 2)
         matches = self.patients.search("DABA", gender="Male", status="Inactive")
-        self.assertEqual([row["patient_id"] for row in matches], ["CP-002"])
+        self.assertEqual([row["patient_id"] for row in matches], ["KRG-000002"])
 
     def test_unsuccessful_search_and_sql_parameters(self):
         self.setup_admin()
@@ -251,12 +251,14 @@ class KergaTests(unittest.TestCase):
         admin = self.setup_admin()
         self.patients.register(self.patient())
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered = ? WHERE id = ?", ("2024-01-04", "CP-001"))
-        self.patients.update("cp-001", self.patient("OTHER", age=35, status="Inactive"))
-        updated = self.patients.get("CP-001")
+            connection.execute(
+                "UPDATE patients SET registered = ? WHERE id = ?", ("2024-01-04", "KRG-000001")
+            )
+        self.patients.update("krg-000001", self.patient("OTHER", age=35, status="Inactive"))
+        updated = self.patients.get("KRG-000001")
         self.assertEqual(
             (updated["patient_id"], updated["registered_date"], updated["age"], updated["status"]),
-            ("CP-001", "2024-01-04", 35, "Inactive"),
+            ("KRG-000001", "2024-01-04", 35, "Inactive"),
         )
         with self.database.transaction() as connection:
             self.assertEqual(
@@ -266,22 +268,22 @@ class KergaTests(unittest.TestCase):
     def test_single_deletion(self):
         self.setup_admin()
         self.patients.register(self.patient())
-        self.patients.register(self.patient("CP-002"))
-        self.assertEqual(self.patients.delete(["CP-001"]), 1)
-        self.assertEqual([row["patient_id"] for row in self.patients.search()], ["CP-002"])
+        self.patients.register(self.patient("KRG-000002"))
+        self.assertEqual(self.patients.delete(["KRG-000001"]), 1)
+        self.assertEqual([row["patient_id"] for row in self.patients.search()], ["KRG-000002"])
 
     def test_multiple_deletion_leaves_unselected_patients(self):
         self.setup_admin()
-        for identifier in ("CP-001", "CP-002", "CP-003"):
+        for identifier in ("KRG-000001", "KRG-000002", "KRG-000003"):
             self.patients.register(self.patient(identifier))
-        self.assertEqual(self.patients.delete(["cp-001", "CP-003"]), 2)
-        self.assertEqual([row["patient_id"] for row in self.patients.search()], ["CP-002"])
+        self.assertEqual(self.patients.delete(["krg-000001", "KRG-000003"]), 2)
+        self.assertEqual([row["patient_id"] for row in self.patients.search()], ["KRG-000002"])
 
     def test_bulk_deletion_rolls_back_stale_selection(self):
         self.setup_admin()
         self.patients.register(self.patient())
         with self.assertRaises(ValidationError):
-            self.patients.delete(["CP-001", "MISSING"])
+            self.patients.delete(["KRG-000001", "MISSING"])
         self.assertEqual(len(self.patients.search()), 1)
 
     def test_unauthorized_deletion_rejected(self):
@@ -290,7 +292,7 @@ class KergaTests(unittest.TestCase):
         self.patients.register(self.patient())
         self.auth.login(user.username, self.staff_password)
         with self.assertRaises(AccessDenied):
-            self.patients.delete(["CP-001"])
+            self.patients.delete(["KRG-000001"])
         self.assertEqual(len(self.patients.search()), 1)
 
     def test_database_persists_after_reopening(self):
@@ -301,7 +303,7 @@ class KergaTests(unittest.TestCase):
         auth = AuthService(reopened)
         self.assertFalse(auth.needs_setup())
         auth.login("OWNER", self.admin_password)
-        self.assertEqual(PatientService(reopened, auth).get("CP-001")["full_name"], "Selam Daba")
+        self.assertEqual(PatientService(reopened, auth).get("KRG-000001")["full_name"], "Selam Daba")
 
     def test_foreign_key_enforcement_on_new_connections(self):
         self.setup_admin()
@@ -314,18 +316,20 @@ class KergaTests(unittest.TestCase):
         self.setup_admin()
         self.assertEqual(self.patients.dashboard()[0]["total"], 0)
         self.patients.register(self.patient())
-        self.patients.register(self.patient("CP-002", gender="Male", status="Inactive"))
-        self.patients.register(self.patient("CP-003", gender="Other"))
+        self.patients.register(self.patient("KRG-000002", gender="Male", status="Inactive"))
+        self.patients.register(self.patient("KRG-000003", gender="Other"))
         with self.database.transaction(write=True) as connection:
-            connection.execute("UPDATE patients SET registered = ? WHERE id = ?", ("2000-01-10", "CP-002"))
+            connection.execute(
+                "UPDATE patients SET registered = ? WHERE id = ?", ("2000-01-10", "KRG-000002")
+            )
         stats, recent = self.patients.dashboard()
         self.assertEqual(
             {key: stats[key] for key in ("total", "male", "female", "other", "today", "active", "inactive")},
             {"total": 3, "male": 1, "female": 1, "other": 1, "today": 2, "active": 2, "inactive": 1},
         )
-        self.assertEqual([row["patient_id"] for row in recent], ["CP-003", "CP-001", "CP-002"])
-        self.patients.update("CP-003", self.patient("CP-003", gender="Female"))
-        self.patients.delete(["CP-001"])
+        self.assertEqual([row["patient_id"] for row in recent], ["KRG-000003", "KRG-000001", "KRG-000002"])
+        self.patients.update("KRG-000003", self.patient("KRG-000003", gender="Female"))
+        self.patients.delete(["KRG-000001"])
         self.assertEqual(self.patients.dashboard()[0]["female"], 1)
 
     def test_date_filtered_reports_age_groups_and_safe_csv_export(self):
